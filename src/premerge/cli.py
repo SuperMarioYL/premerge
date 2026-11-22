@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from importlib import metadata
 from pathlib import Path
 from typing import Optional
 
@@ -11,13 +12,40 @@ import typer
 from rich.console import Console
 from rich.prompt import Prompt
 
-from . import board, claims as claims_mod, collide, diff, ledger
+from . import __version__, board, claims as claims_mod, collide, diff, ledger
 
 app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,
     help="Pre-merge intent-collision ledger for parallel coding agents.",
 )
+
+
+def _tool_version() -> str:
+    """The installed distribution version, or the source-tree constant."""
+    try:
+        return metadata.version("premerge")
+    except metadata.PackageNotFoundError:
+        return __version__
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        typer.echo(_tool_version())
+        raise typer.Exit()
+
+
+@app.callback()
+def _root(
+    show_version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_show_version,
+        is_eager=True,
+        help="Print the installed version and exit.",
+    ),
+) -> None:
+    pass
 
 
 def _repo(path: Path) -> Path:

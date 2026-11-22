@@ -84,11 +84,15 @@ def extract_claims(
 ) -> list[Claim]:
     """All claims for ``branch`` relative to its merge base with ``base``."""
     config = config or ClaimConfig()
-    merge_base = diff.merge_base(repo, base, branch)
+    base_rev = diff.resolve_branch(repo, base)
+    branch_rev = diff.resolve_branch(repo, branch)
+    merge_base = diff.merge_base(repo, base_rev, branch_rev)
     claims: list[Claim] = []
-    for change in diff.changed_files(repo, merge_base, branch):
+    for change in diff.changed_files(repo, merge_base, branch_rev):
         claims.extend(
-            _claims_for_change(repo, base, branch, merge_base, change, config)
+            _claims_for_change(
+                repo, base, branch, merge_base, change, config, branch_rev
+            )
         )
 
     unique: dict[tuple, Claim] = {}
@@ -107,6 +111,7 @@ def _claims_for_change(
     merge_base: str,
     change: diff.FileChange,
     config: ClaimConfig,
+    branch_rev: str,
 ) -> list[Claim]:
     if change.status == "D":
         return []
@@ -115,7 +120,7 @@ def _claims_for_change(
     suffix = PurePosixPath(path).suffix.lower()
     is_test = _is_test_file(path)
     is_migration = _is_migration(path)
-    new_src = diff.file_at(repo, branch, path) or ""
+    new_src = diff.file_at(repo, branch_rev, path) or ""
 
     claims: list[Claim] = []
 

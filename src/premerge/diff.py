@@ -48,6 +48,37 @@ def resolve_rev(repo: Path, rev: str) -> str:
     return git(repo, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
 
 
+# A fresh clone checks out only the default branch; every other branch exists
+# solely as a remote-tracking ref. Prefer the local ref, then the explicit
+# remote-tracking ref, then git's ``origin/<name>`` shorthand.
+_BRANCH_REF_TEMPLATES = (
+    "refs/heads/{name}",
+    "refs/remotes/origin/{name}",
+    "origin/{name}",
+)
+
+
+def resolve_branch(repo: Path, name: str) -> str:
+    """Resolve a branch name (or plain rev) to a commit sha.
+
+    Explicit refs are tried before git's own revision shorthand so a name
+    that exists both locally and on ``origin`` always resolves to the local
+    branch, matching what the user would type in a checkout.
+    """
+    attempted = [template.format(name=name) for template in _BRANCH_REF_TEMPLATES]
+    for ref in attempted:
+        try:
+            return resolve_rev(repo, ref)
+        except GitError:
+            continue
+    try:
+        return resolve_rev(repo, name)
+    except GitError:
+        raise GitError(
+            f"cannot resolve branch {name!r}; tried {', '.join(attempted)}"
+        ) from None
+
+
 def merge_base(repo: Path, base: str, branch: str) -> str:
     return git(repo, "merge-base", base, branch).strip()
 
