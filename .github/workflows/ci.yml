@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      NO_COLOR: "1"
+      TERM: dumb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - name: Configure git identity for fixture commits
+        run: |
+          git config --local user.name "premerge-ci"
+          git config --local user.email "ci@example.invalid"
+
+      - name: Unit tests
+        run: pytest -q
+
+      - name: Validate demo cast
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          lines = Path("docs/demo/premerge-demo.cast").read_text(encoding="utf-8").splitlines()
+          header = json.loads(lines[0])
+          assert header["version"] == 2, header
+          assert header["width"] > 0 and header["height"] > 0, header
+          events = [json.loads(line) for line in lines[1:]]
+          assert any(event[1] == "o" for event in events), "no output events"
+          print(f"cast ok: {len(events)} events, {events[-1][0]:.1f}s")
+          PY
+
+      - name: Fixture e2e smoke
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          bash demo/fixture/make_fixture.sh "$work/repo"
+          cd "$work/repo"
+
+          premerge init
+          premerge scan --base main --branch agent-auth --branch agent-refresh
+
+          set +e
+          premerge gate
+          status=$?
+          set -e
+          test "$status" -eq 1
+
+          collision_id="$(sed -n 's/^ *- id: //p' .premerge/ledger.yaml | head -n 1)"
+          test -n "$collision_id"
+
+          premerge board --decide "$collision_id=merge" --note "ci smoke"
+          premerge gate
+          premerge report > report.md
+          grep -q "## Collision matrix" report.md
+          grep -q "DECIDED (merge)" report.md
+          echo "fixture e2e ok: $collision_id"

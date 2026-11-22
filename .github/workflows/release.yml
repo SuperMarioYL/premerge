@@ -1,0 +1,87 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build dist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tag, VERSION and pyproject agree
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          declared="$(tr -d '[:space:]' < VERSION)"
+          test "$tag" = "$declared"
+          python - <<'PY'
+          import pathlib
+          import tomllib
+
+          project = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          version = project["project"]["version"]
+          declared = pathlib.Path("VERSION").read_text(encoding="utf-8").strip()
+          assert version == declared, (version, declared)
+          print(f"version {version} matches VERSION")
+          PY
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Write checksums
+        run: |
+          cd dist
+          sha256sum *.whl *.tar.gz > checksums.txt
+          cat checksums.txt
+
+      - name: Upload dist artifacts to the workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Upload assets to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/checksums.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+  pypi:
+    name: publish to PyPI (opt-in)
+    # Skipped until the repository variable PYPI_PUBLISH is set to "true"
+    # and a Trusted Publisher is registered for this workflow.
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Keep only distributions
+        run: rm -f dist/checksums.txt && ls -l dist
+
+      - name: Publish with Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
