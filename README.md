@@ -114,7 +114,7 @@ collision id 由 `(kind, key, branches)` 的内容哈希得到；在这个 fixtu
 asciinema play docs/demo/premerge-demo.cast
 ```
 
-录像文件是 [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast)（asciicast v2）。录制方式、环境与复现步骤见 [`docs/demo/README.md`](./docs/demo/README.md)。
+录像文件是 [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast)（asciicast v2）。GitHub 不会直接播放 `.cast`，用 `asciinema play` 打开，或 `asciinema cat` 查看纯文本。录制方式、环境与复现步骤见 [`docs/demo/README.md`](./docs/demo/README.md)。
 
 <h2><img src="./assets/icons/sitemap.svg" width="22" height="22" alt=""> 工作原理</h2>
 

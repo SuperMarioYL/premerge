@@ -114,7 +114,7 @@ A real 28-second terminal recording covering `init → scan → gate(1) → boar
 asciinema play docs/demo/premerge-demo.cast
 ```
 
-The recording is [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast) (asciicast v2). The capture environment and reproduction steps are in [`docs/demo/README.md`](./docs/demo/README.md).
+The recording is [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast) (asciicast v2). GitHub does not play `.cast` files; open it with `asciinema play`, or read the plain transcript with `asciinema cat`. The capture environment and reproduction steps are in [`docs/demo/README.md`](./docs/demo/README.md).
 
 <h2><img src="./assets/icons/sitemap.svg" width="22" height="22" alt=""> How it works</h2>
 
