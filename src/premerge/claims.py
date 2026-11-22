@@ -1,0 +1,584 @@
+"""Turn one branch's diff into normalized intent claims.
+
+A claim answers "what did this branch intend to change" in a form two
+branches can be compared on: a test definition, a symbol name, an Alembic
+revision, or a dependency spec. Keys are pure normalized strings so the
+comparison never needs a model.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Iterable
+
+from . import diff
+
+CLAIM_KINDS = ("test_fix", "symbol_add", "migration_add", "dep_bump")
+
+_LANG_BY_SUFFIX = {
+    ".py": "python",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".go": "go",
+}
+_SOURCE_SUFFIXES = frozenset(_LANG_BY_SUFFIX)
+_MANIFEST_NAMES = frozenset({"pyproject.toml", "package.json", "go.mod"})
+
+
+@dataclass(frozen=True)
+class ClaimConfig:
+    """Which claim kinds this scan should extract."""
+
+    kinds: frozenset[str] = frozenset(CLAIM_KINDS)
+
+    def enabled(self, kind: str) -> bool:
+        return kind in self.kinds
+
+
+@dataclass(frozen=True)
+class Claim:
+    agent: str
+    branch: str
+    base: str
+    kind: str
+    key: str
+    path: str
+    line: int
+    hunk: str
+    sig: str
+
+    def to_dict(self) -> dict:
+        # Field order is the ledger's on-disk schema; keep it stable.
+        return {
+            "agent": self.agent,
+            "branch": self.branch,
+            "base": self.base,
+            "kind": self.kind,
+            "key": self.key,
+            "path": self.path,
+            "line": self.line,
+            "hunk": self.hunk,
+            "sig": self.sig,
+        }
+
+
+def normalize_symbol(name: str) -> str:
+    """Lowercase and collapse everything that is not word-ish into ``_``."""
+    return re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_")
+
+
+def extract_claims(
+    repo,
+    base: str,
+    branch: str,
+    config: ClaimConfig | None = None,
+) -> list[Claim]:
+    """All claims for ``branch`` relative to its merge base with ``base``."""
+    config = config or ClaimConfig()
+    merge_base = diff.merge_base(repo, base, branch)
+    claims: list[Claim] = []
+    for change in diff.changed_files(repo, merge_base, branch):
+        claims.extend(
+            _claims_for_change(repo, base, branch, merge_base, change, config)
+        )
+
+    unique: dict[tuple, Claim] = {}
+    for claim in claims:
+        unique[(claim.kind, claim.key, claim.path, claim.line, claim.branch)] = claim
+    return sorted(
+        unique.values(),
+        key=lambda c: (c.kind, c.key, c.path, c.line, c.branch),
+    )
+
+
+def _claims_for_change(
+    repo,
+    base: str,
+    branch: str,
+    merge_base: str,
+    change: diff.FileChange,
+    config: ClaimConfig,
+) -> list[Claim]:
+    if change.status == "D":
+        return []
+
+    path = change.path
+    suffix = PurePosixPath(path).suffix.lower()
+    is_test = _is_test_file(path)
+    is_migration = _is_migration(path)
+    new_src = diff.file_at(repo, branch, path) or ""
+
+    claims: list[Claim] = []
+
+    if config.enabled("test_fix") and is_test:
+        claims.extend(
+            _test_claims(base, branch, change, new_src)
+        )
+
+    if (
+        config.enabled("symbol_add")
+        and suffix in _SOURCE_SUFFIXES
+        and not is_test
+        and not is_migration
+    ):
+        old_src = diff.file_at(repo, merge_base, path) or ""
+        claims.extend(
+            _symbol_claims(base, branch, change, new_src, old_src, suffix)
+        )
+
+    if (
+        config.enabled("migration_add")
+        and change.status == "A"
+        and is_migration
+        and suffix in {".py", ".sql"}
+    ):
+        claims.extend(_migration_claims(base, branch, change, new_src, suffix))
+
+    if config.enabled("dep_bump") and _is_manifest(path):
+        old_src = diff.file_at(repo, merge_base, path) or ""
+        claims.extend(_dep_claims(base, branch, change, old_src, new_src))
+
+    return claims
+
+
+# --------------------------------------------------------------------------
+# paths
+
+
+def _is_test_file(path: str) -> bool:
+    pure = PurePosixPath(path)
+    if pure.suffix != ".py":
+        return False
+    if pure.name.startswith("test_") or pure.name.endswith("_test.py"):
+        return True
+    return "tests" in pure.parts or "test" in pure.parts
+
+
+def _is_migration(path: str) -> bool:
+    parts = PurePosixPath(path).parts
+    return "migrations" in parts or "alembic" in parts
+
+
+def _is_manifest(path: str) -> bool:
+    name = PurePosixPath(path).name
+    if name in _MANIFEST_NAMES:
+        return True
+    return name.startswith("requirements") and name.endswith(".txt")
+
+
+# --------------------------------------------------------------------------
+# test definitions
+
+
+def _parse_python(src: str) -> ast.Module | None:
+    try:
+        return ast.parse(src)
+    except SyntaxError:
+        return None
+
+
+def _test_definitions(tree: ast.Module) -> list[tuple[tuple[str, ...], ast.AST]]:
+    """Class-qualified test functions.
+
+    The qualifier chain is rebuilt from the AST rather than from the file
+    path, so two methods that share a name but live under different classes
+    stay distinct. Parametrize suffixes never appear here: they are a
+    collection-time artifact and two edits to one definition must meet.
+    """
+    found: list[tuple[tuple[str, ...], ast.AST]] = []
+
+    def visit(body: Iterable[ast.stmt], prefix: tuple[str, ...]) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, prefix + (node.name,))
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test"):
+                    found.append((prefix + (node.name,), node))
+
+    visit(tree.body, ())
+    return found
+
+
+def _definition_span(node: ast.AST) -> tuple[int, int]:
+    start = node.lineno
+    for decorator in getattr(node, "decorator_list", ()):
+        start = min(start, decorator.lineno)
+    return start, node.end_lineno or node.lineno
+
+
+def _test_claims(
+    base: str,
+    branch: str,
+    change: diff.FileChange,
+    new_src: str,
+) -> list[Claim]:
+    tree = _parse_python(new_src)
+    if tree is None:
+        return []
+
+    lines = new_src.splitlines()
+    claims: list[Claim] = []
+    for qualname, node in _test_definitions(tree):
+        hunk = change.touch(*_definition_span(node))
+        if hunk is None:
+            continue
+        key = "test::" + change.path + "::" + "::".join(qualname)
+        sig = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else ""
+        claims.append(
+            Claim(
+                agent=branch,
+                branch=branch,
+                base=base,
+                kind="test_fix",
+                key=key,
+                path=change.path,
+                line=node.lineno,
+                hunk=hunk.header,
+                sig=sig[:160],
+            )
+        )
+    return claims
+
+
+# --------------------------------------------------------------------------
+# symbols
+
+
+_JS_PATTERNS = (
+    re.compile(
+        r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)"
+    ),
+    re.compile(
+        r"^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"
+    ),
+    re.compile(
+        r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+        r"(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"
+    ),
+)
+_GO_PATTERNS = (
+    re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\("),
+    re.compile(r"^type\s+([A-Za-z_]\w*)\b"),
+)
+
+
+def _symbols(src: str, suffix: str) -> dict[str, tuple[int, str]]:
+    """Map normalized symbol name -> (line, original name)."""
+    if suffix == ".py":
+        return _python_symbols(src)
+    if suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+        return _pattern_symbols(src, _JS_PATTERNS)
+    if suffix == ".go":
+        return _pattern_symbols(src, _GO_PATTERNS)
+    return {}
+
+
+def _python_symbols(src: str) -> dict[str, tuple[int, str]]:
+    tree = _parse_python(src)
+    if tree is None:
+        return {}
+
+    found: dict[str, tuple[int, str]] = {}
+
+    def add(name: str, line: int) -> None:
+        norm = normalize_symbol(name)
+        if norm and norm not in found:
+            found[norm] = (line, name)
+
+    def visit(body: Iterable[ast.stmt]) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                add(node.name, node.lineno)
+                visit(node.body)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                add(node.name, node.lineno)
+
+    visit(tree.body)
+    return found
+
+
+def _pattern_symbols(
+    src: str, patterns: tuple[re.Pattern[str], ...]
+) -> dict[str, tuple[int, str]]:
+    found: dict[str, tuple[int, str]] = {}
+    for lineno, line in enumerate(src.splitlines(), 1):
+        for pattern in patterns:
+            match = pattern.match(line)
+            if not match:
+                continue
+            name = match.group(1)
+            norm = normalize_symbol(name)
+            if norm and norm not in found:
+                found[norm] = (lineno, name)
+            break
+    return found
+
+
+def _symbol_claims(
+    base: str,
+    branch: str,
+    change: diff.FileChange,
+    new_src: str,
+    old_src: str,
+    suffix: str,
+) -> list[Claim]:
+    new_symbols = _symbols(new_src, suffix)
+    old_symbols = _symbols(old_src, suffix)
+    lang = _LANG_BY_SUFFIX[suffix]
+    fallback_hunk = change.hunks[0].header if change.hunks else ""
+
+    claims: list[Claim] = []
+    for norm in sorted(set(new_symbols) - set(old_symbols)):
+        line, original = new_symbols[norm]
+        hunk = change.touch(line, line)
+        claims.append(
+            Claim(
+                agent=branch,
+                branch=branch,
+                base=base,
+                kind="symbol_add",
+                key=f"symbol::{lang}::{norm}",
+                path=change.path,
+                line=line,
+                hunk=hunk.header if hunk else fallback_hunk,
+                sig=original,
+            )
+        )
+    return claims
+
+
+# --------------------------------------------------------------------------
+# alembic migrations
+
+
+_MIGRATION_FIELDS = ("revision", "down_revision", "branch_labels", "depends_on")
+
+
+def _migration_info(src: str) -> dict[str, str | None]:
+    tree = _parse_python(src)
+    if tree is None:
+        return {}
+
+    info: dict[str, str | None] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target = node.targets[0]
+        if not isinstance(target, ast.Name) or target.id not in _MIGRATION_FIELDS:
+            continue
+        try:
+            value = ast.literal_eval(node.value)
+        except (ValueError, SyntaxError):
+            value = None
+        if isinstance(value, tuple):
+            value = ",".join(str(item) for item in value)
+        elif value is not None:
+            value = str(value)
+        info[target.id] = value
+    return info
+
+
+def _migration_claims(
+    base: str,
+    branch: str,
+    change: diff.FileChange,
+    new_src: str,
+    suffix: str,
+) -> list[Claim]:
+    directory = str(PurePosixPath(change.path).parent)
+    if suffix == ".sql":
+        # Raw SQL carries no revision variable; the stem is all there is.
+        revision = PurePosixPath(change.path).stem
+        sig = f"revision={revision} (filename stem)"
+    else:
+        info = _migration_info(new_src)
+        revision = info.get("revision") or PurePosixPath(change.path).stem
+        parts = [f"revision={revision}"]
+        down = info.get("down_revision")
+        if down is not None:
+            parts.append(f"down_revision={down}")
+        for extra in ("branch_labels", "depends_on"):
+            if info.get(extra):
+                parts.append(f"{extra}={info[extra]}")
+        sig = " ".join(parts)
+
+    hunk = change.hunks[0].header if change.hunks else ""
+    return [
+        Claim(
+            agent=branch,
+            branch=branch,
+            base=base,
+            kind="migration_add",
+            key=f"migration::{directory}::{revision}",
+            path=change.path,
+            line=1,
+            hunk=hunk,
+            sig=sig,
+        )
+    ]
+
+
+# --------------------------------------------------------------------------
+# dependency manifests
+
+
+_REQUIREMENT_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(.*)$")
+
+
+def _add_requirement(specs: dict[str, str], raw: str) -> None:
+    raw = raw.strip()
+    if not raw or raw.startswith(("#", "-")):
+        return
+    match = _REQUIREMENT_RE.match(raw)
+    if not match:
+        return
+    package = match.group(1).lower()
+    specs[package] = match.group(2).strip()
+
+
+def _parse_pyproject(text: str) -> dict[str, str]:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return {}
+
+    specs: dict[str, str] = {}
+    project = data.get("project", {}) or {}
+    for raw in project.get("dependencies", []) or []:
+        if isinstance(raw, str):
+            _add_requirement(specs, raw)
+    for group in (project.get("optional-dependencies", {}) or {}).values():
+        for raw in group or []:
+            if isinstance(raw, str):
+                _add_requirement(specs, raw)
+
+    poetry = (data.get("tool", {}) or {}).get("poetry", {}) or {}
+    for raw_name, value in (poetry.get("dependencies", {}) or {}).items():
+        package = raw_name.split("[")[0].strip().lower()
+        if package == "python":
+            continue
+        if isinstance(value, dict):
+            specs[package] = str(value.get("version", ""))
+        else:
+            specs[package] = str(value)
+    return specs
+
+
+def _parse_package_json(text: str) -> dict[str, str]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    specs: dict[str, str] = {}
+    for field in (
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ):
+        for package, spec in (data.get(field, {}) or {}).items():
+            specs[package.lower()] = str(spec)
+    return specs
+
+
+def _parse_go_mod(text: str) -> dict[str, str]:
+    specs: dict[str, str] = {}
+    in_block = False
+    for line in text.splitlines():
+        stripped = line.split("//")[0].strip()
+        if not stripped:
+            continue
+        if stripped.startswith("require ("):
+            in_block = True
+            continue
+        if in_block and stripped == ")":
+            in_block = False
+            continue
+        if in_block:
+            fields = stripped.split()
+        elif stripped.startswith("require "):
+            fields = stripped[len("require ") :].split()
+        else:
+            continue
+        if len(fields) >= 2 and fields[1].startswith("v"):
+            specs[fields[0].lower()] = fields[1]
+    return specs
+
+
+def _parse_requirements(text: str) -> dict[str, str]:
+    specs: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = re.split(r"\s#", line.strip())[0].strip()
+        _add_requirement(specs, stripped)
+    return specs
+
+
+def _parse_manifest(path: str, text: str) -> dict[str, tuple[str, int]]:
+    name = PurePosixPath(path).name
+    if name == "pyproject.toml":
+        specs = _parse_pyproject(text)
+    elif name == "package.json":
+        specs = _parse_package_json(text)
+    elif name == "go.mod":
+        specs = _parse_go_mod(text)
+    elif name.startswith("requirements") and name.endswith(".txt"):
+        specs = _parse_requirements(text)
+    else:
+        return {}
+    return {package: (spec, _locate_line(text, package)) for package, spec in specs.items()}
+
+
+def _locate_line(text: str, token: str) -> int:
+    pattern = re.compile(
+        rf"(?<![\w.-]){re.escape(token)}(?![\w-])", re.IGNORECASE
+    )
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if pattern.search(line):
+            return lineno
+    return 1
+
+
+def _dep_claims(
+    base: str,
+    branch: str,
+    change: diff.FileChange,
+    old_src: str,
+    new_src: str,
+) -> list[Claim]:
+    old_deps = _parse_manifest(change.path, old_src)
+    new_deps = _parse_manifest(change.path, new_src)
+    fallback_hunk = change.hunks[0].header if change.hunks else ""
+
+    claims: list[Claim] = []
+    for package in sorted(new_deps):
+        spec, line = new_deps[package]
+        if package not in old_deps:
+            sig = f"added {spec}"
+        elif old_deps[package][0] != spec:
+            sig = f"{old_deps[package][0]} -> {spec}"
+        else:
+            continue
+        hunk = change.touch(line, line)
+        claims.append(
+            Claim(
+                agent=branch,
+                branch=branch,
+                base=base,
+                kind="dep_bump",
+                key=f"dep::{change.path}::{package}",
+                path=change.path,
+                line=line,
+                hunk=hunk.header if hunk else fallback_hunk,
+                sig=sig,
+            )
+        )
+    return claims

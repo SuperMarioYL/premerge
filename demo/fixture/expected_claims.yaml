@@ -1,0 +1,70 @@
+# Hand-labelled expectations for demo/fixture, produced by make_fixture.sh.
+#
+# Each branch lists the claims it must produce (compared as a set of
+# `<kind> <key>` pairs) and the keys it must NOT produce. The `absent`
+# entries are the ones a naive extractor would get wrong: per-parameter test
+# ids, a filename-derived migration revision, or the sibling class's method.
+#
+# expect_collisions is the pairwise result of scanning all six branches
+# together (see tests/test_collide.py).
+base: main
+
+branches:
+  agent-auth:
+    claims:
+      - {kind: test_fix, key: "test::tests/test_auth.py::test_token_refresh"}
+      - {kind: test_fix, key: "test::tests/test_segment.py::TestSegmentSingle::test_rejects_empty"}
+      - {kind: test_fix, key: "test::tests/test_segment.py::test_split_width"}
+    absent:
+      - "test::tests/test_segment.py::test_split_width[abcdef-2]"
+      - "test::tests/test_segment.py::test_split_width[abcdefg-3]"
+      - "test::tests/test_segment.py::TestSegmentLongText::test_rejects_empty"
+  agent-refresh:
+    claims:
+      - {kind: test_fix, key: "test::tests/test_auth.py::test_token_refresh"}
+      - {kind: test_fix, key: "test::tests/test_segment.py::TestSegmentLongText::test_rejects_empty"}
+    absent:
+      - "test::tests/test_segment.py::TestSegmentSingle::test_rejects_empty"
+      - "test::tests/test_segment.py::test_split_width"
+  agent-migrate-a:
+    claims:
+      - {kind: migration_add, key: "migration::migrations/versions::1dd9fa5b38ff"}
+    absent:
+      - "migration::migrations/versions::2024_07_24_1113-1dd9fa5b38ff_add_token_scope"
+      - "migration::migrations/versions::base00000000"
+  agent-migrate-b:
+    claims:
+      - {kind: migration_add, key: "migration::migrations/versions::00bacef91f18"}
+    absent:
+      - "migration::migrations/versions::0335b1eb9c40_add_batch_item_id_to_messages"
+      - "migration::migrations/versions::0335b1eb9c40"
+  agent-deps-a:
+    claims:
+      - {kind: dep_bump, key: "dep::pyproject.toml::httpx"}
+      - {kind: symbol_add, key: "symbol::python::bump_guard"}
+    absent:
+      - "dep::pyproject.toml::pyyaml"
+  agent-deps-b:
+    claims:
+      - {kind: dep_bump, key: "dep::pyproject.toml::httpx"}
+      - {kind: symbol_add, key: "symbol::python::bump_guard"}
+    absent:
+      - "dep::pyproject.toml::pyyaml"
+
+expect_collisions:
+  - kind: test_fix
+    severity: hard
+    key: "test::tests/test_auth.py::test_token_refresh"
+    branches: [agent-auth, agent-refresh]
+  - kind: migration_add
+    severity: hard
+    key: "migration::migrations/versions::down_revision=base00000000"
+    branches: [agent-migrate-a, agent-migrate-b]
+  - kind: dep_bump
+    severity: soft
+    key: "dep::pyproject.toml::httpx"
+    branches: [agent-deps-a, agent-deps-b]
+  - kind: symbol_add
+    severity: soft
+    key: "symbol::python::bump_guard"
+    branches: [agent-deps-a, agent-deps-b]

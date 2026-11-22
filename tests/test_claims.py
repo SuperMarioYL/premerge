@@ -1,0 +1,178 @@
+"""Claim extraction against the hand-labelled demo fixture."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from premerge import claims as claims_mod, ledger
+from premerge.cli import app
+
+EXPECTATIONS = Path(__file__).resolve().parents[1] / "demo" / "fixture" / "expected_claims.yaml"
+
+runner = CliRunner()
+
+
+def _expected() -> dict:
+    return yaml.safe_load(EXPECTATIONS.read_text(encoding="utf-8"))
+
+
+def _branch_claims(repo: Path, branch: str) -> list[claims_mod.Claim]:
+    return claims_mod.extract_claims(repo, "main", branch)
+
+
+def _key_set(claims: list[claims_mod.Claim]) -> set[tuple[str, str]]:
+    return {(claim.kind, claim.key) for claim in claims}
+
+
+def test_fixture_has_six_agent_branches(fixture_repo: Path) -> None:
+    output = subprocess.run(
+        ["git", "-C", str(fixture_repo), "branch", "--format=%(refname:short)"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    branches = set(output.split())
+    expected = set(_expected()["branches"])
+    assert branches == expected | {"main"}
+    assert len(expected) == 6
+
+
+@pytest.mark.parametrize("branch", sorted(yaml.safe_load(EXPECTATIONS.read_text())["branches"]))
+def test_claim_keys_match_hand_labels(fixture_repo: Path, branch: str) -> None:
+    expected = _expected()["branches"][branch]
+    got = _key_set(_branch_claims(fixture_repo, branch))
+    want = {(item["kind"], item["key"]) for item in expected["claims"]}
+    assert got == want, f"{branch}: missing={want - got} unexpected={got - want}"
+
+    for item in expected.get("absent", []):
+        assert all(key != item for _, key in got), f"{branch} unexpectedly claimed {item}"
+
+
+def test_claims_carry_location_metadata(fixture_repo: Path) -> None:
+    for branch in _expected()["branches"]:
+        for claim in _branch_claims(fixture_repo, branch):
+            assert claim.path
+            assert claim.line >= 1
+            assert claim.hunk.startswith("@@")
+            assert claim.base == "main"
+            assert claim.agent == claim.branch == branch
+            assert claim.sig
+
+
+def test_same_named_methods_under_classes_stay_distinct(fixture_repo: Path) -> None:
+    auth = _key_set(_branch_claims(fixture_repo, "agent-auth"))
+    refresh = _key_set(_branch_claims(fixture_repo, "agent-refresh"))
+
+    single = (
+        "test_fix",
+        "test::tests/test_segment.py::TestSegmentSingle::test_rejects_empty",
+    )
+    long_text = (
+        "test_fix",
+        "test::tests/test_segment.py::TestSegmentLongText::test_rejects_empty",
+    )
+    assert single in auth
+    assert long_text in refresh
+    assert single != long_text
+    assert single not in refresh
+    assert long_text not in auth
+
+
+def test_parametrized_test_maps_to_one_definition_key(fixture_repo: Path) -> None:
+    claims = _branch_claims(fixture_repo, "agent-auth")
+
+    width_claims = [c for c in claims if "test_split_width" in c.key]
+    assert len(width_claims) == 1, [c.key for c in width_claims]
+    assert width_claims[0].key == (
+        "test::tests/test_segment.py::test_split_width"
+    )
+    assert "[" not in width_claims[0].key
+    assert all("[" not in c.key for c in claims if c.kind == "test_fix")
+
+
+def test_migration_revision_comes_from_file_body(fixture_repo: Path) -> None:
+    date_first = _branch_claims(fixture_repo, "agent-migrate-a")
+    revision_first = _branch_claims(fixture_repo, "agent-migrate-b")
+
+    assert [(c.kind, c.key) for c in date_first] == [
+        ("migration_add", "migration::migrations/versions::1dd9fa5b38ff")
+    ]
+    assert [(c.kind, c.key) for c in revision_first] == [
+        ("migration_add", "migration::migrations/versions::00bacef91f18")
+    ]
+
+    # The date-first filename would yield a longer stem, and the
+    # revision-first filename carries a different prefix than the revision.
+    assert date_first[0].path.endswith(
+        "2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py"
+    )
+    assert revision_first[0].path.endswith(
+        "0335b1eb9c40_add_batch_item_id_to_messages.py"
+    )
+    for claim in date_first + revision_first:
+        assert "down_revision=base00000000" in claim.sig
+
+
+def test_dep_and_symbol_claims(fixture_repo: Path) -> None:
+    deps_a = {claim.kind: claim for claim in _branch_claims(fixture_repo, "agent-deps-a")}
+    deps_b = {claim.kind: claim for claim in _branch_claims(fixture_repo, "agent-deps-b")}
+
+    assert deps_a["dep_bump"].key == "dep::pyproject.toml::httpx"
+    assert deps_a["dep_bump"].sig == ">=0.27,<0.28 -> >=0.28,<0.29"
+    assert deps_b["dep_bump"].sig == ">=0.27,<0.28 -> >=0.29,<0.30"
+
+    assert deps_a["symbol_add"].key == "symbol::python::bump_guard"
+    assert deps_a["symbol_add"].path == "src/app/deps_a.py"
+    assert deps_b["symbol_add"].path == "src/app/deps_b.py"
+
+
+def test_claims_output_is_byte_identical(fixture_repo: Path) -> None:
+    args = ["claims", "--repo", str(fixture_repo), "--branch", "agent-auth"]
+    first = runner.invoke(app, args)
+    second = runner.invoke(app, args)
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    assert first.output == second.output
+
+    document = ledger.load_yaml(first.output)
+    assert document["branch"] == "agent-auth"
+    assert document["base"] == "main"
+    assert len(document["claims"]) == 3
+
+
+def test_json_output_matches_yaml_claims(fixture_repo: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["claims", "--repo", str(fixture_repo), "--branch", "agent-refresh", "--format", "json"],
+    )
+    assert result.exit_code == 0, result.output
+    import json
+
+    document = json.loads(result.output)
+    assert {item["key"] for item in document["claims"]} == {
+        "test::tests/test_auth.py::test_token_refresh",
+        "test::tests/test_segment.py::TestSegmentLongText::test_rejects_empty",
+    }
+
+
+def test_demo_pair_merges_cleanly(fixture_repo: Path) -> None:
+    """The premise of the whole demo: git sees no conflict between the two."""
+    proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(fixture_repo),
+            "merge-tree",
+            "--write-tree",
+            "agent-auth",
+            "agent-refresh",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
