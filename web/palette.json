@@ -1,0 +1,38 @@
+{
+  "mode": "auto",
+  "id": "56e6d0-6ab7e7-acf6d0-fa087a697162",
+  "identity": "https://github.com/supermarioyl/premerge",
+  "primary": "#56e6d0",
+  "secondary": "#6ab7e7",
+  "highlight": "#acf6d0",
+  "dark": {
+    "bg": "#050c11",
+    "panel": "#0c171d",
+    "code": "#0a171c",
+    "ink": "#eefdf6",
+    "muted": "#95b9c0",
+    "line": "#173c3b",
+    "primary": "#56e6d0",
+    "secondary": "#6ab7e7",
+    "highlight": "#acf6d0",
+    "accent": "#56e6d0",
+    "buttonStart": "#318377",
+    "buttonEnd": "#487c9d",
+    "buttonText": "#ffffff"
+  },
+  "light": {
+    "bg": "#f9fefd",
+    "panel": "#f7fefd",
+    "code": "#f3fdfc",
+    "ink": "#132a2d",
+    "muted": "#557a82",
+    "line": "#cbf7f0",
+    "primary": "#308074",
+    "secondary": "#467999",
+    "highlight": "#577c69",
+    "accent": "#308074",
+    "buttonStart": "#318377",
+    "buttonEnd": "#487c9d",
+    "buttonText": "#ffffff"
+  }
+}

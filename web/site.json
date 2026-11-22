@@ -1,0 +1,393 @@
+{
+  "schema": 3,
+  "name": "premerge",
+  "github": "https://github.com/SuperMarioYL/premerge",
+  "host": "premerge.lei6393.com",
+  "palette": "auto",
+  "lang": {
+    "primary": "zh",
+    "toggle": true
+  },
+  "meta": {
+    "visual_style": "neon-particle",
+    "demo_source": "docs/demo/premerge-demo.cast"
+  },
+  "hero": {
+    "eyebrow": {
+      "zh": "合并前意图碰撞台账 · v0.1.0",
+      "en": "Pre-merge intent-collision ledger · v0.1.0"
+    },
+    "headline": {
+      "zh": "两个 agent 改了同一个测试，\ngit merge 说干净。",
+      "en": "Two agents changed the same test.\ngit merge says clean."
+    },
+    "sub": {
+      "zh": "Premerge 读取每条分支相对 merge-base 的 diff，把变更归一化成四类可比较的 key，在合并前列出重复与分叉，并用退出码卡住合并，直到你为每一对硬碰撞写下 keep / merge / drop 决定。",
+      "en": "Premerge reads each branch's diff against the merge base, normalizes changes into four comparable key kinds, lists duplicates and forks before the merge, and holds the merge with an exit code until every hard collision has a keep / merge / drop decision."
+    },
+    "href": "#quickstart",
+    "command": "premerge scan --base main --branch agent-auth --branch agent-refresh",
+    "cta": {
+      "zh": "开始使用",
+      "en": "Get started"
+    },
+    "ctaGithub": {
+      "zh": "在 GitHub 查看",
+      "en": "View on GitHub"
+    }
+  },
+  "advantages": [
+    {
+      "title": {
+        "zh": "用退出码卡住合并",
+        "en": "Hold the merge with an exit code"
+      },
+      "body": {
+        "zh": "premerge gate 在存在未决硬碰撞时退出 1；为每一对记录 keep / merge / drop 后退出 0。这条规则可以直接放进 CI 或 pre-push 钩子。",
+        "en": "premerge gate exits 1 while a hard collision is undecided and exits 0 once every pair has a keep / merge / drop decision. The rule drops straight into CI or a pre-push hook."
+      },
+      "chips": [
+        "› exit 1 → exit 0",
+        "› CI / pre-push"
+      ]
+    },
+    {
+      "title": {
+        "zh": "四类 claim，全部是字符串比较",
+        "en": "Four claim kinds, all string comparison"
+      },
+      "body": {
+        "zh": "test_fix、symbol_add、migration_add、dep_bump 各有固定的 key 规则。所有匹配都是归一化字符串比较：不调用模型，不需要网络；同一组 commit 重复扫描得到逐字节相同的 ledger.yaml。",
+        "en": "test_fix, symbol_add, migration_add and dep_bump each have a fixed key rule. Every match is a normalized string comparison: no model call, no network, and scanning the same commits twice produces a byte-identical ledger.yaml."
+      },
+      "chips": [
+        "› Python AST · JS/TS · Go",
+        "› no model call"
+      ]
+    },
+    {
+      "title": {
+        "zh": "决定写进仓库里的台账",
+        "en": "Decisions live in a committed ledger"
+      },
+      "body": {
+        "zh": "碰撞与决定保存在 .premerge/ledger.yaml（schema 1），随 PR 一起评审。decisions[].at 取 winner 分支 commit 的 committer 时间戳（UTC），由 commit 本身决定，与扫描时间无关。",
+        "en": "Collisions and decisions live in .premerge/ledger.yaml (schema 1) and are reviewed with the pull request. decisions[].at is the winner branch commit's committer timestamp in UTC, fixed by the commits rather than by when you scan."
+      },
+      "chips": [
+        "› committed YAML",
+        "› stable ordering"
+      ]
+    },
+    {
+      "title": {
+        "zh": "单仓库、单进程、只读 git",
+        "en": "One repository, one process, read-only git"
+      },
+      "body": {
+        "zh": "Premerge 只以子进程方式读取 diff，不修改分支；没有服务、数据库或 API key。运行时依赖只有 typer、PyYAML、rich。",
+        "en": "Premerge reads diffs through a subprocess and never mutates branches; there is no service, database or API key. Runtime dependencies are only typer, PyYAML and rich."
+      },
+      "chips": [
+        "› Python 3.12+",
+        "› no service"
+      ]
+    },
+    {
+      "title": {
+        "zh": "报告可以直接贴进 PR",
+        "en": "A report you can paste into a PR"
+      },
+      "body": {
+        "zh": "premerge report --format md 渲染碰撞矩阵：每对分支、每个 key 的位置与状态，以及已记录的决定。",
+        "en": "premerge report --format md renders the collision matrix: each branch pair, each key's location and status, and the decisions already recorded."
+      },
+      "chips": [
+        "› markdown matrix"
+      ]
+    }
+  ],
+  "demo": {
+    "title": {
+      "zh": "真实终端录像中的运行",
+      "en": "A run from the real terminal recording"
+    },
+    "note": {
+      "zh": "以下命令与输出逐字取自仓库里的 asciinema 录像（asciinema 3.2.0、Python 3.12.13，对 demo/fixture 运行）；每一行都是已安装 premerge 的原始 stdout。",
+      "en": "These commands and outputs are copied verbatim from the repository's asciinema recording (asciinema 3.2.0, Python 3.12.13, against demo/fixture); every line is unedited stdout from the installed premerge."
+    },
+    "source": "https://github.com/SuperMarioYL/premerge/blob/main/docs/demo/premerge-demo.cast",
+    "steps": [
+      {
+        "label": {
+          "zh": "扫描两条 agent 分支",
+          "en": "Scan two agent branches"
+        },
+        "body": {
+          "zh": "agent-auth 与 agent-refresh 从不同行修同一个 test_token_refresh；scan 把两条分支落在同一个 test_fix key 上，写出台账并报告 1 条阻塞碰撞。",
+          "en": "agent-auth and agent-refresh fix the same test_token_refresh from different lines; scan lands both branches on one test_fix key, writes the ledger and reports one blocking collision."
+        },
+        "image": "/assets/demo-0-light.svg",
+        "imageDark": "/assets/demo-0-dark.svg",
+        "command": "premerge scan --base main --branch agent-auth --branch agent-refresh",
+        "output": "COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: UNRESOLVED\n1 collision, 0 decided, 1 blocking\nledger: .premerge/ledger.yaml"
+      },
+      {
+        "label": {
+          "zh": "gate 以 1 退出",
+          "en": "gate exits 1"
+        },
+        "body": {
+          "zh": "硬碰撞没有决定，gate 列出阻塞项并给出下一条命令；退出码 1 就是合并被卡住的信号。",
+          "en": "With the hard collision undecided, gate lists the blocker and prints the next command; exit 1 is the signal that the merge is held."
+        },
+        "image": "/assets/demo-1-light.svg",
+        "imageDark": "/assets/demo-1-dark.svg",
+        "command": "premerge gate; echo \"exit=$?\"",
+        "output": "BLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  branches: agent-auth, agent-refresh\n  decide:   premerge board --decide c5efeaab2=keep|merge|drop\n1 blocking collision, 0 soft warnings\nexit=1"
+      },
+      {
+        "label": {
+          "zh": "记录 merge 决定",
+          "en": "Record the merge decision"
+        },
+        "body": {
+          "zh": "board --decide 把 keep / merge / drop 写进台账；这里选择 merge，winner 是 agent-auth，并附一句评审备注。",
+          "en": "board --decide writes keep / merge / drop into the ledger; here the choice is merge, the winner is agent-auth, with one review note attached."
+        },
+        "image": "/assets/demo-2-light.svg",
+        "imageDark": "/assets/demo-2-dark.svg",
+        "command": "premerge board --decide c5efeaab2=merge --note \"merge both assertions\"",
+        "output": "COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both assertions\n1 collision, 1 decided, 0 blocking"
+      },
+      {
+        "label": {
+          "zh": "gate 以 0 放行",
+          "en": "gate exits 0"
+        },
+        "body": {
+          "zh": "同一条 gate 命令在决定写好后返回 clean 与 exit=0；台账里的决定就是放行依据。",
+          "en": "The same gate command returns clean and exit=0 once the decision is recorded; the ledger entry is what opens the gate."
+        },
+        "image": "/assets/demo-3-light.svg",
+        "imageDark": "/assets/demo-3-dark.svg",
+        "command": "premerge gate; echo \"exit=$?\"",
+        "output": "premerge gate: clean\nexit=0"
+      }
+    ]
+  },
+  "quickstart": {
+    "title": {
+      "zh": "本地上手",
+      "en": "Try it locally"
+    },
+    "body": {
+      "zh": "v0.1.0 从源码安装，需要 Python 3.12+；然后在随仓 fixture 上复现录像里的 scan、gate 与 board。",
+      "en": "v0.1.0 installs from source and needs Python 3.12+; then reproduce the recording's scan, gate and board against the bundled fixture."
+    },
+    "steps": [
+      {
+        "title": {
+          "zh": "从源码安装",
+          "en": "Install from source"
+        },
+        "code": "git clone https://github.com/SuperMarioYL/premerge\ncd premerge\npython -m venv .venv\n. .venv/bin/activate          # Windows: .venv\\Scripts\\activate\npip install .\npremerge --version            # 0.1.0"
+      },
+      {
+        "title": {
+          "zh": "建 fixture 并写配置",
+          "en": "Build the fixture and write the config"
+        },
+        "code": "bash demo/fixture/make_fixture.sh /tmp/premerge-demo/repo\ncd /tmp/premerge-demo/repo\npremerge init"
+      },
+      {
+        "title": {
+          "zh": "扫描两条 agent 分支",
+          "en": "Scan two agent branches"
+        },
+        "code": "premerge scan --base main --branch agent-auth --branch agent-refresh"
+      },
+      {
+        "title": {
+          "zh": "记录决定并放行",
+          "en": "Record a decision and open the gate"
+        },
+        "code": "premerge board --decide c5efeaab2=merge --note \"merge both assertions\"\npremerge gate; echo \"exit=$?\""
+      },
+      {
+        "title": {
+          "zh": "生成 PR 报告",
+          "en": "Render the PR report"
+        },
+        "code": "premerge report --format md"
+      }
+    ]
+  },
+  "limitations": [
+    {
+      "zh": "提取器只覆盖 Python、JavaScript/TypeScript 与 Go；symbol 按归一化名字比较，不做类型解析，也不做跨语言解析。",
+      "en": "Extractors cover Python, JavaScript/TypeScript and Go only; symbols are compared by normalized name with no type resolution and no cross-language resolution."
+    },
+    {
+      "zh": "所有匹配都是确定性的归一化字符串比较，没有 LLM 语义相似度；hard 级别是固定的字符串规则，精确率取决于 key 的设计。",
+      "en": "All matching is deterministic normalized string comparison with no LLM semantic similarity; hard severity is a fixed string rule, so precision depends on the key design."
+    },
+    {
+      "zh": "没有托管看板或服务：台账就是仓库里的 .premerge/ledger.yaml，随 PR 提交和评审。",
+      "en": "There is no hosted board or service: the ledger is .premerge/ledger.yaml in the repository, committed and reviewed with the pull request."
+    },
+    {
+      "zh": "决定只写进台账，不会被执行：没有自动 revert、删分支或强制合并；台账按单仓库工作，不跨仓库或跨组织。",
+      "en": "Decisions are only written to the ledger and never executed: no automatic revert, branch deletion or forced merge; the ledger works per repository, not across repositories or organizations."
+    },
+    {
+      "zh": "decisions[].at 是 winner 分支 commit 的 committer 时间戳（UTC），不是扫描时间，也不是决定被记录的时间。",
+      "en": "decisions[].at is the winner branch commit's committer timestamp in UTC; it is neither the scan time nor when the decision was recorded."
+    }
+  ],
+  "scene": {
+    "kind": "neon-graph",
+    "caption": {
+      "zh": "意图碰撞示意：多个 agent 落在同一组 key 上",
+      "en": "Illustrative intent collisions: agents landing on one key"
+    },
+    "fallback": "/assets/scene-dark.svg",
+    "fallbackLight": "/assets/scene-light.svg"
+  },
+  "story": {
+    "intro": {
+      "title": {
+        "zh": "问题不在冲突，而在重复",
+        "en": "The problem is duplication, not conflict"
+      },
+      "body": {
+        "zh": "并行 agent 的危险不是文本冲突：两个 agent 在不同行修同一个失败测试、在同一个迁移目录下各挂一个 Alembic revision，git merge 都会给出干净结果。重复要等到合并之后，才以返工、双份迁移和 reviewer 逐对比较的 O(N²) 注意力成本出现。Premerge 只做一件事：在合并前把落在同一个 (kind, key) 上的变更列出来，并为每一对留下可审计的决定。",
+        "en": "The danger with parallel agents is not textual conflict: when two agents fix the same failing test from different lines, or each hang an Alembic revision under one migration directory, git merge hands you a clean result. The duplication surfaces only after the merge, as rework, doubled migrations, and the O(N²) attention cost of a reviewer comparing branches pairwise. Premerge does one thing: it lists the changes landing on one (kind, key) before the merge and leaves an auditable decision for each pair."
+      }
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "从 diff 到一条碰撞",
+          "en": "From a diff to one collision"
+        },
+        "body": {
+          "zh": "每条分支相对 merge-base 取 hunk，claims 归一化成 Claim[]，collide 按 (kind, key) 分组得到 Collision[] 与 hard / soft 级别。gate 只看 hard 的未决项；board 写入决定；ledger 负责读写。git 访问是只读子进程，Premerge 从不修改分支。",
+          "en": "Each branch is diffed against the merge base into hunks; claims normalizes them into Claim[]; collide groups by (kind, key) into Collision[] with hard / soft severity. gate looks only at undecided hard items, board writes decisions, and ledger reads and writes the YAML. Git access is a read-only subprocess; Premerge never mutates branches."
+        },
+        "image": {
+          "light": "/assets/mechanism-light.svg",
+          "dark": "/assets/mechanism-dark.svg",
+          "alt": {
+            "zh": "从 git diff 到 gate 退出码的数据流",
+            "en": "Data flow from git diff to the gate exit code"
+          },
+          "mobile": {
+            "light": "/assets/mechanism-mobile-light.svg",
+            "dark": "/assets/mechanism-mobile-dark.svg"
+          }
+        }
+      },
+      {
+        "title": {
+          "zh": "四类 key 的归一化",
+          "en": "Four normalized key kinds"
+        },
+        "body": {
+          "zh": "test_fix 落在测试定义上，pytest 参数后缀被去掉，同一 class 下的同名方法仍是两个 key；symbol_add 把新增名字归一为小写与下划线；migration_add 读文件体内的 revision 字面量与 down_revision；dep_bump 覆盖 pyproject.toml、package.json、go.mod 与 requirements*.txt。",
+          "en": "test_fix hangs on the test definition with the pytest parameter suffix removed, so same-named methods under different classes stay two keys; symbol_add lowercases new names and collapses non-word runs; migration_add reads the revision literal and down_revision from the file body; dep_bump covers pyproject.toml, package.json, go.mod and requirements*.txt."
+        },
+        "image": {
+          "light": "/assets/kinds-light.svg",
+          "dark": "/assets/kinds-dark.svg",
+          "alt": {
+            "zh": "四类 claim 与它们的 key 形状",
+            "en": "The four claim kinds and their key shapes"
+          },
+          "mobile": {
+            "light": "/assets/kinds-mobile-light.svg",
+            "dark": "/assets/kinds-mobile-dark.svg"
+          }
+        }
+      },
+      {
+        "title": {
+          "zh": "台账是随 PR 评审的 YAML",
+          "en": "A ledger reviewed with the pull request"
+        },
+        "body": {
+          "zh": "scan 写出 .premerge/ledger.yaml（schema 1），claims 与 decisions 都有稳定排序，文件里没有墙钟字段。board 记录 keep / merge / drop，gate 从同一份台账读取未决的硬碰撞。它能在 PR 里 diff，克隆后仍在，也不需要服务器。",
+          "en": "scan writes .premerge/ledger.yaml (schema 1); claims and decisions are sorted and the file has no wall-clock fields. board records keep / merge / drop, and gate reads undecided hard collisions from the same ledger. It diffs in a pull request, survives a clone, and needs no server."
+        },
+        "image": {
+          "light": "/assets/ledger-light.svg",
+          "dark": "/assets/ledger-dark.svg",
+          "alt": {
+            "zh": "台账中的 claim、collision 与 decision",
+            "en": "Claims, collisions and decisions in the ledger"
+          },
+          "mobile": {
+            "light": "/assets/ledger-mobile-light.svg",
+            "dark": "/assets/ledger-mobile-dark.svg"
+          }
+        }
+      }
+    ],
+    "details": [
+      {
+        "title": {
+          "zh": "配置",
+          "en": "Configuration"
+        },
+        "body": {
+          "zh": "premerge init 写出 .premerge/config.yaml，可以按 claim 类型开关提取器，并指定 base 分支。",
+          "en": "premerge init writes .premerge/config.yaml, which switches each extractor on or off and sets the base branch."
+        },
+        "code": "schema: 1\nbase: main\nkinds:\n  test_fix: true\n  symbol_add: true\n  migration_add: true\n  dep_bump: true"
+      },
+      {
+        "title": {
+          "zh": "台账结构",
+          "en": "Ledger shape"
+        },
+        "body": {
+          "zh": "台账是 schema 1 的 YAML：scan 记录 base 与 branches，claims 记录每侧的 kind / key / path / line / hunk，collisions 带 id、severity 与 status，decisions 记录 choose、winner、note、by 与 at。以下是字段节选。",
+          "en": "The ledger is schema 1 YAML: scan records the base and branches, claims record each side's kind / key / path / line / hunk, collisions carry an id, severity and status, and decisions record choose, winner, note, by and at. This is an excerpt of the fields."
+        },
+        "code": "schema: 1\nscan:\n  base: main\n  branches: [agent-auth, agent-refresh]\ncollisions:\n  - id: c5efeaab2\n    severity: hard\n    status: DECIDED\ndecisions:\n  - collision_id: c5efeaab2\n    choose: merge\n    winner: agent-auth"
+      },
+      {
+        "title": {
+          "zh": "命令",
+          "en": "Commands"
+        },
+        "body": {
+          "zh": "以下命令覆盖单条分支 claims、多分支 scan、单条碰撞 show、board 决定、gate 检查与 report 报告。",
+          "en": "These commands cover claims for one branch, scan across branches, show for one collision, board decisions, the gate check and the report."
+        },
+        "code": "premerge init\npremerge claims --branch agent-auth\npremerge scan --base main --branch agent-auth --branch agent-refresh\npremerge show c5efeaab2\npremerge board --decide c5efeaab2=merge\npremerge gate\npremerge report --format md"
+      }
+    ]
+  },
+  "cta": {
+    "headline": {
+      "zh": "合并之前，先把重复撞出来。",
+      "en": "Surface the duplicate before the merge."
+    },
+    "sub": {
+      "zh": "MIT 许可，v0.1.0。单仓库、单进程、只读 git。",
+      "en": "MIT licensed, v0.1.0. One repository, one process, read-only git."
+    },
+    "button": {
+      "zh": "在 GitHub 查看",
+      "en": "View on GitHub"
+    }
+  },
+  "footer": {
+    "tag": {
+      "zh": "开源 · 单仓库 · 只读 git",
+      "en": "Open source · one repository · read-only git"
+    }
+  },
+  "content_version": "v0.1.0"
+}
