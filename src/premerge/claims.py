@@ -408,9 +408,13 @@ def _migration_claims(
         info = _migration_info(new_src)
         revision = info.get("revision") or PurePosixPath(change.path).stem
         parts = [f"revision={revision}"]
-        down = info.get("down_revision")
-        if down is not None:
-            parts.append(f"down_revision={down}")
+        if "down_revision" in info:
+            # Render the parent even when it is None: two new roots in one
+            # directory both hang a head off "no parent", which forks Alembic
+            # exactly like two children of one revision. A file that never
+            # declares the field stays out of the parent comparison.
+            down = info["down_revision"]
+            parts.append(f"down_revision={down if down is not None else 'None'}")
         for extra in ("branch_labels", "depends_on"):
             if info.get(extra):
                 parts.append(f"{extra}={info[extra]}")

@@ -24,9 +24,20 @@ SOFT = "soft"
 _DOWN_REVISION_RE = re.compile(r"\bdown_revision=(\S+)")
 
 
-def collision_id(kind: str, key: str, branches: Iterable[str]) -> str:
-    """Stable short id for a collision, independent of input ordering."""
+def collision_id(
+    kind: str,
+    key: str,
+    branches: Iterable[str],
+    scope: str = "",
+) -> str:
+    """Stable short id for a collision, independent of input ordering.
+
+    ``scope`` distinguishes collisions that share a kind/key and branch set
+    but describe different work, such as the same symbol added at two paths.
+    """
     material = "\x00".join([kind, key, *sorted(branches)])
+    if scope:
+        material += "\x00" + scope
     digest = hashlib.sha1(material.encode("utf-8")).hexdigest()
     return "c" + digest[:8]
 
@@ -36,9 +47,10 @@ def _make(
     key: str,
     branches: list[str],
     severity: str,
+    scope: str = "",
 ) -> dict[str, Any]:
     return {
-        "id": collision_id(kind, key, branches),
+        "id": collision_id(kind, key, branches, scope),
         "kind": kind,
         "key": key,
         "claims": sorted(branches),
@@ -54,12 +66,33 @@ def _severity(kind: str, group: list[Claim]) -> str | None:
     if kind == "dep_bump":
         # Same package, same spec is agreement, not a collision.
         return SOFT if len({claim.sig for claim in group}) > 1 else None
-    if kind == "symbol_add":
-        # Same file means the same helper added twice; different files means
-        # two names that happen to match, which is only worth a warning.
-        paths = {claim.path for claim in group}
-        return HARD if len(paths) == 1 else SOFT
     return HARD
+
+
+def _symbol_collisions(key: str, group: list[Claim]) -> list[dict[str, Any]]:
+    """Grade ``symbol_add`` per path so unrelated branches cannot dilute it.
+
+    Two branches adding the same name at the same path intend the same
+    helper: hard, and it stays hard however many other branches exist. The
+    same name at different paths is only worth a warning, so those members
+    also produce one soft collision for the group.
+    """
+    by_path: dict[str, list[Claim]] = defaultdict(list)
+    for claim in group:
+        by_path[claim.path].append(claim)
+
+    collisions: list[dict[str, Any]] = []
+    branches: set[str] = set()
+    for path, path_group in sorted(by_path.items()):
+        path_branches = sorted({claim.branch for claim in path_group})
+        branches.update(path_branches)
+        if len(path_branches) >= 2:
+            collisions.append(
+                _make("symbol_add", key, path_branches, HARD, scope=path)
+            )
+    if len(by_path) > 1 and len(branches) >= 2:
+        collisions.append(_make("symbol_add", key, sorted(branches), SOFT))
+    return collisions
 
 
 def build_collisions(claims: Iterable[Claim]) -> list[dict[str, Any]]:
@@ -73,6 +106,9 @@ def build_collisions(claims: Iterable[Claim]) -> list[dict[str, Any]]:
     covered: set[tuple[str, frozenset[str]]] = set()
 
     for (kind, key), group in sorted(grouped.items()):
+        if kind == "symbol_add":
+            collisions.extend(_symbol_collisions(key, group))
+            continue
         severity = _severity(kind, group)
         if severity is None:
             continue

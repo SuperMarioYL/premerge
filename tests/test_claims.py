@@ -9,7 +9,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from premerge import claims as claims_mod, ledger
+from premerge import claims as claims_mod, diff, ledger
 from premerge.cli import app
 
 EXPECTATIONS = Path(__file__).resolve().parents[1] / "demo" / "fixture" / "expected_claims.yaml"
@@ -116,6 +116,27 @@ def test_migration_revision_comes_from_file_body(fixture_repo: Path) -> None:
     )
     for claim in date_first + revision_first:
         assert "down_revision=base00000000" in claim.sig
+
+
+def test_root_migration_renders_explicit_null_parent() -> None:
+    """A declared ``down_revision = None`` is a parent value, not a blank."""
+    change = diff.FileChange(
+        path="migrations/versions/a0000000_init.py", status="A"
+    )
+    root = claims_mod._migration_claims(
+        "main",
+        "agent-root",
+        change,
+        'revision = "a0000000"\ndown_revision = None\n',
+        ".py",
+    )[0]
+    assert root.sig == "revision=a0000000 down_revision=None"
+
+    # A file that never declares the field keeps no parent segment.
+    bare = claims_mod._migration_claims(
+        "main", "agent-bare", change, 'revision = "a0000000"\n', ".py"
+    )[0]
+    assert "down_revision=" not in bare.sig
 
 
 def test_dep_and_symbol_claims(fixture_repo: Path) -> None:

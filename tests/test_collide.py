@@ -305,6 +305,31 @@ def test_symbol_severity_depends_on_path() -> None:
     assert collide.build_collisions(other_file)[0]["severity"] == "soft"
 
 
+def test_symbol_hard_collision_survives_a_third_branch_elsewhere() -> None:
+    """A same-path pair stays blocking when another branch adds the name at
+    a different path; extra branches must not downgrade the pair to soft."""
+    collisions = collide.build_collisions(
+        [
+            _claim("a", "symbol_add", "symbol::python::retry", "src/app/util.py"),
+            _claim("b", "symbol_add", "symbol::python::retry", "src/app/util.py"),
+            _claim("c", "symbol_add", "symbol::python::retry", "src/app/other.py"),
+        ]
+    )
+    hard = [c for c in collisions if c["severity"] == "hard"]
+    soft = [c for c in collisions if c["severity"] == "soft"]
+
+    assert len(hard) == 1
+    assert hard[0]["kind"] == "symbol_add"
+    assert hard[0]["key"] == "symbol::python::retry"
+    assert hard[0]["claims"] == ["a", "b"]
+    assert collide.blockers(collisions) == hard
+
+    # The cross-path name match is still reported, separately from the block.
+    assert len(soft) == 1
+    assert soft[0]["claims"] == ["a", "b", "c"]
+    assert soft[0]["id"] != hard[0]["id"]
+
+
 def test_migration_fork_on_one_parent_collides_even_with_new_hashes() -> None:
     claims = [
         _claim(
@@ -334,6 +359,41 @@ def test_migration_fork_on_one_parent_collides_even_with_new_hashes() -> None:
     assert collisions[0]["key"] == "migration::migrations/versions::down_revision=base000"
     assert collisions[0]["claims"] == ["a", "b"]
     assert collisions[0]["severity"] == "hard"
+
+
+def test_two_root_migrations_in_one_directory_collide_hard() -> None:
+    """Two fresh roots under one directory fork Alembic exactly like two
+    children of one revision, so a None parent must take part."""
+    collisions = collide.build_collisions(
+        [
+            _claim(
+                "a",
+                "migration_add",
+                "migration::migrations/versions::a0000000",
+                "migrations/versions/a0000000_init_a.py",
+                "revision=a0000000 down_revision=None",
+            ),
+            _claim(
+                "b",
+                "migration_add",
+                "migration::migrations/versions::b0000000",
+                "migrations/versions/b0000000_init_b.py",
+                "revision=b0000000 down_revision=None",
+            ),
+            _claim(
+                "c",
+                "migration_add",
+                "migration::migrations/other::c0000000",
+                "migrations/other/c0000000_init_c.py",
+                "revision=c0000000 down_revision=None",
+            ),
+        ]
+    )
+    assert len(collisions) == 1
+    assert collisions[0]["key"] == "migration::migrations/versions::down_revision=None"
+    assert collisions[0]["claims"] == ["a", "b"]
+    assert collisions[0]["severity"] == "hard"
+    assert collide.blockers(collisions) == collisions
 
 
 def test_collision_ids_are_order_independent() -> None:
