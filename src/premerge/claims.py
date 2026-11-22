@@ -368,28 +368,49 @@ def _symbol_claims(
 _MIGRATION_FIELDS = ("revision", "down_revision", "branch_labels", "depends_on")
 
 
+def _migration_value(node: ast.AST) -> str | None:
+    """Render one migration global as a single signature token."""
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError, SyntaxError):
+        return None
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(item) for item in value)
+    if value is None:
+        return None
+    return str(value)
+
+
+def _migration_assignments(tree: ast.Module) -> Iterable[tuple[str, ast.AST]]:
+    """Yield ``(field, value_node)`` for module-level migration globals.
+
+    Alembic's stock template annotates every global
+    (``revision: str = "abc"``), so both plain and annotated assignments
+    count. Only a single bare ``Name`` target can be a migration field; a
+    function or class body never contributes one.
+    """
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        else:
+            continue
+        if len(targets) != 1:
+            continue
+        target = targets[0]
+        if isinstance(target, ast.Name) and target.id in _MIGRATION_FIELDS:
+            yield target.id, node.value
+
+
 def _migration_info(src: str) -> dict[str, str | None]:
     tree = _parse_python(src)
     if tree is None:
         return {}
-
-    info: dict[str, str | None] = {}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name) or target.id not in _MIGRATION_FIELDS:
-            continue
-        try:
-            value = ast.literal_eval(node.value)
-        except (ValueError, SyntaxError):
-            value = None
-        if isinstance(value, tuple):
-            value = ",".join(str(item) for item in value)
-        elif value is not None:
-            value = str(value)
-        info[target.id] = value
-    return info
+    return {
+        field: _migration_value(value)
+        for field, value in _migration_assignments(tree)
+    }
 
 
 def _migration_claims(

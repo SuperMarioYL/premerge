@@ -396,6 +396,36 @@ def test_two_root_migrations_in_one_directory_collide_hard() -> None:
     assert collide.blockers(collisions) == collisions
 
 
+def test_annotated_root_migrations_in_one_directory_collide_hard() -> None:
+    """Stock Alembic templates annotate ``down_revision``; two annotated roots
+    must still meet on the rendered None parent."""
+    template = (
+        "from typing import Sequence, Union\n\n"
+        'revision: str = "{revision}"\n'
+        "down_revision: Union[str, None] = None\n"
+        "branch_labels: Union[str, Sequence[str], None] = None\n"
+        "depends_on: Union[str, Sequence[str], None] = None\n"
+    )
+    claims: list[Claim] = []
+    for branch, revision in (("a", "a0000000"), ("b", "b0000000")):
+        change = diff.FileChange(
+            path=f"migrations/versions/{revision}_init.py", status="A"
+        )
+        claims.extend(
+            claims_mod._migration_claims(
+                "main", branch, change, template.format(revision=revision), ".py"
+            )
+        )
+
+    collisions = collide.build_collisions(claims)
+
+    assert len(collisions) == 1
+    assert collisions[0]["key"] == "migration::migrations/versions::down_revision=None"
+    assert collisions[0]["claims"] == ["a", "b"]
+    assert collisions[0]["severity"] == "hard"
+    assert collide.blockers(collisions) == collisions
+
+
 def test_collision_ids_are_order_independent() -> None:
     first = collide.collision_id("test_fix", "test::x.py::test_y", ["a", "b"])
     second = collide.collision_id("test_fix", "test::x.py::test_y", ["b", "a"])

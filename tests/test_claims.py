@@ -139,6 +139,58 @@ def test_root_migration_renders_explicit_null_parent() -> None:
     assert "down_revision=" not in bare.sig
 
 
+def test_annotated_alembic_template_reads_body_metadata() -> None:
+    """The stock template annotates its globals; those are still assignments."""
+    src = (
+        '"""add token scope\n\n'
+        "Revision ID: 1dd9fa5b38ff\n"
+        "Revises: base00000000\n"
+        '"""\n\n'
+        "from typing import Sequence, Union\n\n"
+        'revision: str = "1dd9fa5b38ff"\n'
+        'down_revision: Union[str, None] = "base00000000"\n'
+        "branch_labels: Union[str, Sequence[str], None] = None\n"
+        "depends_on: Union[str, Sequence[str], None] = None\n\n\n"
+        "def upgrade() -> None:\n    pass\n"
+    )
+    change = diff.FileChange(
+        path="migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py",
+        status="A",
+    )
+    claim = claims_mod._migration_claims(
+        "main", "agent-migrate", change, src, ".py"
+    )[0]
+
+    assert claim.key == "migration::migrations/versions::1dd9fa5b38ff"
+    assert claim.sig == "revision=1dd9fa5b38ff down_revision=base00000000"
+
+
+def test_annotated_multi_parent_revision_reads_every_parent() -> None:
+    src = (
+        "from typing import Sequence, Union\n\n"
+        'revision: str = "ccc333"\n'
+        'down_revision: Union[str, Sequence[str], None] = ("aaa111", "bbb222")\n'
+    )
+    change = diff.FileChange(
+        path="migrations/versions/ccc333_merge_heads.py", status="A"
+    )
+    claim = claims_mod._migration_claims("main", "agent-merge", change, src, ".py")[0]
+
+    assert claim.sig == "revision=ccc333 down_revision=aaa111,bbb222"
+
+
+def test_sql_migration_falls_back_to_filename_stem() -> None:
+    change = diff.FileChange(
+        path="migrations/versions/add_token_scope.sql", status="A"
+    )
+    claim = claims_mod._migration_claims(
+        "main", "agent-sql", change, "ALTER TABLE tokens ADD scope TEXT;", ".sql"
+    )[0]
+
+    assert claim.key == "migration::migrations/versions::add_token_scope"
+    assert claim.sig == "revision=add_token_scope (filename stem)"
+
+
 def test_dep_and_symbol_claims(fixture_repo: Path) -> None:
     deps_a = {claim.kind: claim for claim in _branch_claims(fixture_repo, "agent-deps-a")}
     deps_b = {claim.kind: claim for claim in _branch_claims(fixture_repo, "agent-deps-b")}
