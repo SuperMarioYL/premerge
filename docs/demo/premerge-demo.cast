@@ -43,4 +43,3 @@
 [23.004036, "o", " premerge"]
 [23.005979, "o", " report\r\n"]
 [23.134651, "o", "# Premerge collision report\r\n\r\n- base: `main`\r\n- branches: `agent-auth`, `agent-refresh`\r\n\r\n## Collision matrix\r\n\r\n| severity | kind | key | agent-auth | agent-refresh | status |\r\n| --- | --- | --- | --- | --- | --- |\r\n| hard | test_fix | `test::tests/test_auth.py::test_token_refresh` | L4 | L4 | DECIDED (merge) |\r\n\r\n## Decisions\r\n\r\n- `c5efeaab2` **merge** (winner: `agent-auth`) — merge both assertions\r\n\r\n## Summary\r\n\r\n1 collision · 1 hard · 0 soft · 1 decided · 0 blocking\r\n"]
-[27.666081, "x", "0"]

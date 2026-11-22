@@ -11,14 +11,21 @@ Play it locally:
 ```bash
 asciinema play docs/demo/premerge-demo.cast
 # or print the plain transcript
-asciinema cat docs/demo/premerge-demo.cast
+asciinema convert -f raw docs/demo/premerge-demo.cast -
 ```
 
-The recording uses a 110x32 window, a 6-second idle cap and lasts about 28
-seconds. The fixture pins its commit identity and dates, so the collision id
-`c5efeaab2` is stable across machines.
+On asciinema 3.x, `asciinema cat` concatenates two or more recordings, so it
+cannot dump a single file; `convert -f raw` is the equivalent.
+
+The recording uses a 110x32 window, a 6-second idle cap and replays for about
+23 seconds. The session it was captured from ran about 28 seconds: the last
+~4.5 seconds are `demo/demo.sh`'s closing pause, which emits no output and
+therefore no event. The fixture pins its commit identity and dates, so the
+collision id `c5efeaab2` is stable across machines.
 
 ## Reproduce the run (no asciinema needed)
+
+The URL below is the published repository:
 
 ```bash
 git clone https://github.com/SuperMarioYL/premerge
@@ -48,3 +55,9 @@ The recorder ran headless (`TTY not available`), so there is no typed input in
 the cast; the `$ command` lines come from the script's `run` helper. Re-running
 the command above reproduces the same output. Timestamps and the header
 `timestamp` field vary by run.
+
+The committed cast contains only `[time, "o", text]` events, the subset of
+asciicast v2 that every player accepts. asciinema 3.x may append a trailing
+`[time, "x", exit_status]` event when you re-record; the reference player and
+`asciinema convert` accept it, but strict v2 tools do not. If you refresh the
+cast, drop that final `x` event and keep the file to `o` events only.

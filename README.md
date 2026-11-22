@@ -34,7 +34,7 @@ Premerge 是一个面向并行编码 agent 的合并前意图碰撞台账。它�
 
 <h2><img src="./assets/icons/download.svg" width="22" height="22" alt=""> 安装</h2>
 
-v0.1.0 从源码安装，需要 Python 3.12+：
+v0.1.0 从源码安装，需要 Python 3.12+。下面的克隆地址就是发布仓库：
 
 ```bash
 git clone https://github.com/SuperMarioYL/premerge
@@ -108,13 +108,13 @@ collision id 由 `(kind, key, branches)` 的内容哈希得到；在这个 fixtu
 
 <h2><img src="./assets/icons/terminal.svg" width="22" height="22" alt=""> 演示</h2>
 
-一段约 28 秒的真实终端录像，覆盖 `init → scan → gate(1) → board → gate(0) → report`：
+一段约 23 秒的真实终端录像，覆盖 `init → scan → gate(1) → board → gate(0) → report`：
 
 ```bash
 asciinema play docs/demo/premerge-demo.cast
 ```
 
-录像文件是 [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast)（asciicast v2）。GitHub 不会直接播放 `.cast`，用 `asciinema play` 打开，或 `asciinema cat` 查看纯文本。录制方式、环境与复现步骤见 [`docs/demo/README.md`](./docs/demo/README.md)。
+录像文件是 [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast)（asciicast v2）。GitHub 不会直接播放 `.cast`，用 `asciinema play` 打开，或 `asciinema convert -f raw docs/demo/premerge-demo.cast -` 查看纯文本（asciinema 3.x 的 `cat` 需要至少两个文件，不能这样用）。录制方式、环境与复现步骤见 [`docs/demo/README.md`](./docs/demo/README.md)。
 
 <h2><img src="./assets/icons/sitemap.svg" width="22" height="22" alt=""> 工作原理</h2>
 
@@ -122,10 +122,10 @@ asciinema play docs/demo/premerge-demo.cast
 git diff (subprocess, read-only)
   └─ diff.py     每个 branch 相对 merge-base 的 hunk
      claims.py   归一化为 Claim[]（Python ast / JS-TS / Go / 依赖清单 / Alembic）
-     collide.py  按 (kind, key) 分组 → Collision[] + severity
+     collide.py  按 (kind, key) 分组 → Collision[] + severity，并给出 blockers / warnings
      ledger.py   读写 .premerge/ledger.yaml，应用 decision
      board.py    终端台账与交互式 keep / merge / drop
-     gate.py     退出码与阻塞项
+     cli.py      Typer 命令入口；gate 子命令按 collide.blockers 的结果决定退出码
 ```
 
 四类 claim 与它们的 key：
@@ -195,7 +195,7 @@ kinds:
   dep_bump: true
 ```
 
-同一组 commit 重复 `scan` 会得到逐字节相同的 `ledger.yaml`：claims 与 decisions 都有稳定排序，文件里没有时间戳。查看单条碰撞用 `premerge show <id>`：
+同一组 commit 重复 `scan` 会得到逐字节相同的 `ledger.yaml`：claims 与 decisions 都有稳定排序，文件里没有墙钟字段。`decisions[].at` 取的是 winner 分支 commit 的 committer 时间戳（UTC），由 commit 本身决定，与扫描时间无关。查看单条碰撞用 `premerge show <id>`：
 
 ```
 $ premerge show c5efeaab2
@@ -259,13 +259,17 @@ v0.1 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol �
 
 <h2><img src="./assets/icons/credit-card.svg" width="22" height="22" alt=""> 付费</h2>
 
-核心 CLI 以 MIT 许可证开源，单仓库直接运行。需要为团队采购的是分析与流程，不是另一台服务器：
+核心 CLI 以 MIT 许可证开源，仓库里的全部能力现在就能免费用：单仓库、单进程、只读 git，没有托管服务，也没有授权校验或 entitlement 机制。
 
-- **两周试点**：¥8,000–15,000 / 一个仓库（估算）。包含按你的分支布局适配 fixture、两次评审工作坊、一份团队 policy pack（YAML）和一份书面的碰撞报告。
-- **年度团队授权**：¥400–800 / 席 / 年（估算），10 席起。包含 policy pack 与台账审计导出。
-- **交付方式**：内网可用的 licensed CLI 加许可证文件；对公转账，可开增值税专用发票。v0.1 没有托管服务。
+面向团队的付费版本尚未发布。下面是计划中的构成（价格均为估算，只有书面报价才作数），现在既不销售也不承诺：
 
-开始方式是一次 45 分钟的通话：你镜像一个仓库，我们现场运行 `premerge scan --base main --branch <a> --branch <b>`。如果出现硬碰撞，就按采购单签两周试点；如果没有，我们也会如实告诉你。价格均为估算，以书面报价为准。
+- **两周试点**（计划中）：¥8,000–15,000 / 一个仓库（估算）。计划包含按你的分支布局适配 fixture、两次评审工作坊、一份团队 policy pack（YAML）和一份书面的碰撞报告。
+- **年度团队授权**（计划中）：¥400–800 / 席 / 年（估算），10 席起。计划包含 policy pack 与台账审计导出。
+- **交付方式**（计划中）：以内网可用的方式交付，支持对公转账、可开增值税专用发票。v0.1 没有托管服务，本仓库也没有任何与授权相关的代码。
+
+在付费版本可用之前，上述内容都是待定的服务范围，不是 v0.1 的功能；需要时通过下面这一次通话联系。
+
+开始方式是一次 45 分钟的通话：你镜像一个仓库，我们现场运行 `premerge scan --base main --branch <a> --branch <b>`。如果出现硬碰撞，你可以在试点可用时按采购单签两周试点；如果没有，我们也会如实告诉你。价格均为估算，以书面报价为准。
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> 路线图</h2>
 

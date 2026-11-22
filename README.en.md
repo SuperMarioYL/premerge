@@ -34,7 +34,7 @@ When parallel agents divide work in the language of "you own this skill / this t
 
 <h2><img src="./assets/icons/download.svg" width="22" height="22" alt=""> Install</h2>
 
-v0.1.0 installs from source and needs Python 3.12+:
+v0.1.0 installs from source and needs Python 3.12+. The clone URL below is the published repository:
 
 ```bash
 git clone https://github.com/SuperMarioYL/premerge
@@ -108,13 +108,13 @@ The collision id is a content hash of `(kind, key, branches)`. On this fixture i
 
 <h2><img src="./assets/icons/terminal.svg" width="22" height="22" alt=""> Demo</h2>
 
-A real 28-second terminal recording covering `init → scan → gate(1) → board → gate(0) → report`:
+A real 23-second terminal recording covering `init → scan → gate(1) → board → gate(0) → report`:
 
 ```bash
 asciinema play docs/demo/premerge-demo.cast
 ```
 
-The recording is [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast) (asciicast v2). GitHub does not play `.cast` files; open it with `asciinema play`, or read the plain transcript with `asciinema cat`. The capture environment and reproduction steps are in [`docs/demo/README.md`](./docs/demo/README.md).
+The recording is [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast) (asciicast v2). GitHub does not play `.cast` files; open it with `asciinema play`, or read the plain transcript with `asciinema convert -f raw docs/demo/premerge-demo.cast -` (on asciinema 3.x, `cat` takes at least two files, so it cannot be used this way). The capture environment and reproduction steps are in [`docs/demo/README.md`](./docs/demo/README.md).
 
 <h2><img src="./assets/icons/sitemap.svg" width="22" height="22" alt=""> How it works</h2>
 
@@ -122,10 +122,10 @@ The recording is [`docs/demo/premerge-demo.cast`](./docs/demo/premerge-demo.cast
 git diff (subprocess, read-only)
   └─ diff.py     hunks per branch against the merge base
      claims.py   normalize into Claim[] (Python ast / JS-TS / Go / manifests / Alembic)
-     collide.py  group by (kind, key) → Collision[] + severity
+     collide.py  group by (kind, key) → Collision[] + severity, plus blockers / warnings
      ledger.py   read and write .premerge/ledger.yaml, apply decisions
      board.py    terminal board and interactive keep / merge / drop
-     gate.py     exit code and blocking list
+     cli.py      Typer command entry point; the gate subcommand sets the exit code from collide.blockers
 ```
 
 The four claim kinds and their keys:
@@ -195,7 +195,7 @@ kinds:
   dep_bump: true
 ```
 
-Scanning the same commits twice produces a byte-identical `ledger.yaml`: claims and decisions are sorted and the file carries no timestamps. Inspect one collision with `premerge show <id>`:
+Scanning the same commits twice produces a byte-identical `ledger.yaml`: claims and decisions are sorted, and the file has no wall-clock fields. `decisions[].at` is the winner branch commit's committer timestamp in UTC, so it is fixed by the commits and does not depend on when you scan. Inspect one collision with `premerge show <id>`:
 
 ```
 $ premerge show c5efeaab2
@@ -259,13 +259,17 @@ v0.1 boundaries: extractors cover Python, JavaScript/TypeScript and Go; symbols 
 
 <h2><img src="./assets/icons/credit-card.svg" width="22" height="22" alt=""> Pricing</h2>
 
-The core CLI is open source under MIT and runs directly on one repository. What a team buys is analysis and process, not another server:
+The core CLI is open source under MIT, and everything in the repository is free to use today: one repository, one process, read-only git, no hosted service, and no licensing or entitlement machinery.
 
-- **Two-week pilot**: ¥8,000–15,000 for one repository (estimate). Includes adapting the fixture to your branch layout, two review workshops, one team policy pack (YAML) and a written collision report.
-- **Annual team license**: ¥400–800 per seat per year (estimate), 10-seat minimum. Includes policy packs and ledger audit export.
-- **Delivery**: a licensed CLI plus a license file that works on your intranet; payment by corporate transfer with a Chinese VAT invoice (增值税专用发票). v0.1 has no hosted service.
+A paid edition for teams is not available yet. Below is the intended shape (all prices are estimates, valid only in a written quote); nothing here is on sale or promised right now:
 
-It starts with a 45-minute call: you mirror one repository, we run `premerge scan --base main --branch <a> --branch <b>` live. If a hard collision appears, we sign the two-week pilot against a purchase order; if none appears, we say so. All prices are estimates and subject to a written quote.
+- **Two-week pilot** (planned): ¥8,000–15,000 for one repository (estimate). Would include adapting the fixture to your branch layout, two review workshops, one team policy pack (YAML) and a written collision report.
+- **Annual team license** (planned): ¥400–800 per seat per year (estimate), 10-seat minimum. Would include policy packs and ledger audit export.
+- **Delivery** (planned): delivered for use on your intranet, with corporate transfer and a Chinese VAT invoice (增值税专用发票) as the billing path. v0.1 has no hosted service, and this repository contains no licensing code.
+
+Until a paid edition exists, the items above are a service scope to be agreed, not v0.1 features; the single way to talk about them is the call below.
+
+It starts with a 45-minute call: you mirror one repository, we run `premerge scan --base main --branch <a> --branch <b>` live. If a hard collision appears, you can sign the two-week pilot against a purchase order once it becomes available; if none appears, that is the finding, and we say so. All prices are estimates and subject to a written quote.
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> Roadmap</h2>
 
