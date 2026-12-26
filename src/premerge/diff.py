@@ -83,6 +83,27 @@ def merge_base(repo: Path, base: str, branch: str) -> str:
     return git(repo, "merge-base", base, branch).strip()
 
 
+def list_branches(repo: Path) -> list[str]:
+    """Branch names present locally or as ``origin`` remote-tracking refs."""
+    out = git(
+        repo,
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes/origin",
+    )
+    names: set[str] = set()
+    for ref in out.splitlines():
+        ref = ref.strip()
+        if ref.startswith("refs/heads/"):
+            names.add(ref[len("refs/heads/") :])
+        elif ref.startswith("refs/remotes/origin/"):
+            name = ref[len("refs/remotes/origin/") :]
+            if name != "HEAD":
+                names.add(name)
+    return sorted(names)
+
+
 def file_at(repo: Path, rev: str, path: str) -> str | None:
     """Return the blob for ``path`` at ``rev`` or ``None`` when absent."""
     proc = subprocess.run(

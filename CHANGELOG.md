@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+### Fixed
+
+- `scan` records the resolved base SHA and a per-branch `{tip, merge_base}`
+  map in `.premerge/ledger.yaml`; `gate` re-resolves every recorded ref and
+  fails closed with a stale-ledger instruction when a branch or base moved,
+  a ref is missing, or an in-scope repository branch was not scanned.
+- Decisions are bound to a fingerprint of the colliding claims; a rescan
+  keeps a prior decision only when the fingerprint still matches, otherwise
+  the collision returns to `UNRESOLVED` and asks for re-confirmation.
+- `board --decide` resolves the winner through local and remote-tracking
+  refs before reading its commit timestamp, refuses to write an empty `at`,
+  validates every item before mutating the ledger, and saves once per call.
+- Ledger and config writes go through a fsynced sibling temp file and an
+  atomic rename; corrupt or unreadable state files fail with an actionable
+  message instead of a traceback.
+- Claim extraction fails loudly on unparseable changed files (Python,
+  `pyproject.toml`, `package.json`, `go.mod`) instead of emitting zero claims,
+  and deletion-only hunks are attributed to merge-base definition spans.
+- Malformed `go.mod` files are rejected while valid `tool` / `godebug`
+  blocks are accepted.
+
+### Added
+
+- Regression tests covering stale ledgers, unscanned branches, branch
+  rewrites, remote-only winners, batch atomicity, corrupt state, failed
+  saves, deletion hunks and parse failures.
+
 ## [0.1.0] - 2026-11-23
 
 ### Added
@@ -26,5 +55,6 @@ All notable changes to this project are documented here. The format follows
 - 40 tests covering claim extraction, collision severity, ledger round-trips
   and the CLI on a fresh clone.
 
-[Unreleased]: https://github.com/SuperMarioYL/premerge/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/premerge/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SuperMarioYL/premerge/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SuperMarioYL/premerge/releases/tag/v0.1.0

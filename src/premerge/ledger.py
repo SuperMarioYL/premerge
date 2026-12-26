@@ -7,6 +7,8 @@ produce byte-identical files.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -28,6 +30,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "base": "main",
     "kinds": {kind: True for kind in CLAIM_KINDS},
 }
+
+
+class StateFileError(RuntimeError):
+    """A state file exists but cannot be read or parsed."""
 
 
 class _Dumper(yaml.SafeDumper):
@@ -62,37 +68,83 @@ def config_path(repo: Path) -> Path:
     return state_dir(repo) / CONFIG_NAME
 
 
+def _load_mapping(path: Path) -> dict[str, Any]:
+    try:
+        parsed = load_yaml(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        detail = " ".join(str(exc).split())
+        raise StateFileError(
+            f"cannot read {path}: invalid YAML: {detail}"
+        ) from exc
+    except (OSError, UnicodeError) as exc:
+        raise StateFileError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise StateFileError(
+            f"cannot read {path}: invalid YAML: expected a mapping"
+        )
+    return parsed
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write ``text`` via a fsynced sibling temp file and an atomic rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    except BaseException:
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def init_config(repo: Path, base: str) -> tuple[Path, bool]:
     path = config_path(repo)
     if path.exists():
+        load_config(repo)
         return path, False
-    path.parent.mkdir(parents=True, exist_ok=True)
     config = {
         "schema": SCHEMA_VERSION,
         "base": base,
         "kinds": dict(DEFAULT_CONFIG["kinds"]),
     }
-    path.write_text(dump_yaml(config), encoding="utf-8")
+    _atomic_write(path, dump_yaml(config))
     return path, True
 
 
 def load_config(repo: Path) -> dict[str, Any]:
     path = config_path(repo)
-    config = {
+    config: dict[str, Any] = {
         "base": DEFAULT_CONFIG["base"],
         "kinds": dict(DEFAULT_CONFIG["kinds"]),
+        "scope": None,
     }
     if not path.exists():
         return config
-    parsed = load_yaml(path.read_text(encoding="utf-8")) or {}
-    if isinstance(parsed, dict):
-        if isinstance(parsed.get("base"), str) and parsed["base"]:
-            config["base"] = parsed["base"]
-        kinds = parsed.get("kinds")
-        if isinstance(kinds, dict):
-            for kind in CLAIM_KINDS:
-                if kind in kinds:
-                    config["kinds"][kind] = bool(kinds[kind])
+    parsed = _load_mapping(path)
+    if isinstance(parsed.get("base"), str) and parsed["base"]:
+        config["base"] = parsed["base"]
+    kinds = parsed.get("kinds")
+    if isinstance(kinds, dict):
+        for kind in CLAIM_KINDS:
+            if kind in kinds:
+                config["kinds"][kind] = bool(kinds[kind])
+    scope = parsed.get("branches", parsed.get("scope"))
+    if isinstance(scope, list) and all(isinstance(item, str) for item in scope):
+        config["scope"] = list(scope)
     return config
 
 
@@ -100,14 +152,24 @@ def load_ledger(repo: Path) -> dict[str, Any] | None:
     path = ledger_path(repo)
     if not path.exists():
         return None
-    parsed = load_yaml(path.read_text(encoding="utf-8"))
-    return parsed if isinstance(parsed, dict) else None
+    data = _load_mapping(path)
+    expected = {
+        "scan": dict,
+        "claims": list,
+        "collisions": list,
+        "decisions": list,
+    }
+    for key, kind in expected.items():
+        if not isinstance(data.get(key), kind):
+            raise StateFileError(
+                f"cannot read {path}: invalid YAML: ledger field {key!r} is missing or malformed"
+            )
+    return data
 
 
 def save_ledger(repo: Path, ledger: dict[str, Any]) -> Path:
     path = ledger_path(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(dump_yaml(ledger), encoding="utf-8")
+    _atomic_write(path, dump_yaml(ledger))
     return path
 
 
@@ -126,6 +188,7 @@ def _normalize_decisions(decisions: Iterable[Any]) -> list[dict[str, str]]:
             "note": str(raw.get("note", "")),
             "by": str(raw.get("by", "")),
             "at": str(raw.get("at", "")),
+            "fingerprint": str(raw.get("fingerprint", "")),
         }
     return [normalized[key] for key in sorted(normalized)]
 
@@ -136,24 +199,50 @@ def build_ledger(
     claims: Iterable[Claim],
     collisions: list[dict[str, Any]],
     decisions: Iterable[Any] = (),
+    *,
+    base_sha: str = "",
+    refs: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    rows = _normalize_decisions(decisions)
-    decided = {row["collision_id"] for row in rows}
+    prior = {
+        row["collision_id"]: row for row in _normalize_decisions(decisions)
+    }
+    kept: dict[str, dict[str, str]] = {}
     for collision in collisions:
-        collision["status"] = (
-            STATUS_DECIDED if collision["id"] in decided else STATUS_OPEN
-        )
+        decision = prior.get(collision["id"])
+        if (
+            decision is not None
+            and decision["fingerprint"]
+            and decision["fingerprint"] == collision.get("fingerprint", "")
+        ):
+            kept[collision["id"]] = decision
+            collision["status"] = STATUS_DECIDED
+        else:
+            collision["status"] = STATUS_OPEN
+            if decision is not None:
+                collision["reconfirm"] = True
 
     ordered_claims = sorted(
         claims,
         key=lambda c: (c.kind, c.key, c.branch, c.path, c.line),
     )
+    ordered_refs = {
+        name: {
+            "tip": str((refs or {}).get(name, {}).get("tip", "")),
+            "merge_base": str((refs or {}).get(name, {}).get("merge_base", "")),
+        }
+        for name in sorted(branches)
+    }
     return {
         "schema": SCHEMA_VERSION,
-        "scan": {"base": base, "branches": sorted(branches)},
+        "scan": {
+            "base": base,
+            "base_sha": base_sha,
+            "branches": sorted(branches),
+            "refs": ordered_refs,
+        },
         "claims": [claim.to_dict() for claim in ordered_claims],
         "collisions": collisions,
-        "decisions": rows,
+        "decisions": [kept[key] for key in sorted(kept)],
     }
 
 
@@ -165,6 +254,7 @@ def upsert_decision(
     note: str,
     by: str,
     at: str,
+    fingerprint: str = "",
 ) -> None:
     if choose not in DECISION_CHOICES:
         raise ValueError(f"unknown decision {choose!r}")
@@ -178,12 +268,14 @@ def upsert_decision(
             "note": note,
             "by": by,
             "at": at,
+            "fingerprint": fingerprint,
         }
     )
     ledger["decisions"] = sorted(rows, key=lambda row: row["collision_id"])
     for collision in ledger.get("collisions", []):
         if collision["id"] == collision_id:
             collision["status"] = STATUS_DECIDED
+            collision.pop("reconfirm", None)
 
 
 def decision_for(

@@ -18,10 +18,11 @@ On asciinema 3.x, `asciinema cat` concatenates two or more recordings, so it
 cannot dump a single file; `convert -f raw` is the equivalent.
 
 The recording uses a 110x32 window, a 6-second idle cap and replays for about
-23 seconds. The session it was captured from ran about 28 seconds: the last
+26 seconds. The session it was captured from ran about 31 seconds: the last
 ~4.5 seconds are `demo/demo.sh`'s closing pause, which emits no output and
 therefore no event. The fixture pins its commit identity and dates, so the
-collision id `c5efeaab2` is stable across machines.
+hard collision ids `c5efeaab2` (test_fix) and `c72f37262` (migration_add) are
+stable across machines.
 
 ## Reproduce the run (no asciinema needed)
 
@@ -37,8 +38,9 @@ PATH="$PWD/.venv/bin:$PATH" bash demo/demo.sh
 ```
 
 `demo/demo.sh` builds the fixture into `/tmp/premerge-demo/repo` (override with
-`PREMERGE_DEMO_DIR`), then runs `premerge --version`, `init`, `scan`, `gate`,
-`board --decide ...`, `gate` and `report`.
+`PREMERGE_DEMO_DIR`), then runs `premerge --version`, `init`, `scan` over all
+six fixture branches, `gate`, `board --decide c5efeaab2=merge --decide
+c72f37262=merge`, `gate` and `report`.
 
 ## Re-record the cast
 

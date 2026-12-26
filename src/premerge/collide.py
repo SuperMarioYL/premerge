@@ -42,11 +42,29 @@ def collision_id(
     return "c" + digest[:8]
 
 
+def claim_fingerprint(claims: Iterable[Claim]) -> str:
+    """Content hash of the claims that form one collision.
+
+    The collision id stays keyed on (kind, key, branches) so a rescan keeps
+    the same row identity, but a decision must not survive a branch rewrite
+    that changed the colliding claims' path, line, hunk, or signature.
+    """
+    rows = sorted(
+        "\x00".join(
+            (claim.branch, claim.path, str(claim.line), claim.hunk, claim.sig)
+        )
+        for claim in claims
+    )
+    digest = hashlib.sha1("\x01".join(rows).encode("utf-8")).hexdigest()
+    return digest[:16]
+
+
 def _make(
     kind: str,
     key: str,
     branches: list[str],
     severity: str,
+    group: Iterable[Claim],
     scope: str = "",
 ) -> dict[str, Any]:
     return {
@@ -56,6 +74,7 @@ def _make(
         "claims": sorted(branches),
         "severity": severity,
         "status": STATUS_OPEN,
+        "fingerprint": claim_fingerprint(group),
     }
 
 
@@ -88,10 +107,10 @@ def _symbol_collisions(key: str, group: list[Claim]) -> list[dict[str, Any]]:
         branches.update(path_branches)
         if len(path_branches) >= 2:
             collisions.append(
-                _make("symbol_add", key, path_branches, HARD, scope=path)
+                _make("symbol_add", key, path_branches, HARD, path_group, scope=path)
             )
     if len(by_path) > 1 and len(branches) >= 2:
-        collisions.append(_make("symbol_add", key, sorted(branches), SOFT))
+        collisions.append(_make("symbol_add", key, sorted(branches), SOFT, group))
     return collisions
 
 
@@ -113,7 +132,7 @@ def build_collisions(claims: Iterable[Claim]) -> list[dict[str, Any]]:
         if severity is None:
             continue
         branches = sorted({claim.branch for claim in group})
-        collisions.append(_make(kind, key, branches, severity))
+        collisions.append(_make(kind, key, branches, severity, group))
         covered.add((kind, frozenset(branches)))
 
     # Alembic forks: different revision hashes hung off one parent still
@@ -135,7 +154,7 @@ def build_collisions(claims: Iterable[Claim]) -> list[dict[str, Any]]:
         if ("migration_add", frozenset(branches)) in covered:
             continue
         key = f"migration::{directory}::down_revision={parent}"
-        collisions.append(_make("migration_add", key, branches, HARD))
+        collisions.append(_make("migration_add", key, branches, HARD, group))
 
     collisions.sort(
         key=lambda c: (

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SuperMarioYL/premerge/releases"><img alt="version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2f8f78?style=flat-square"></a>
+  <a href="https://github.com/SuperMarioYL/premerge/releases"><img alt="version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2f8f78?style=flat-square"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white">
   <a href="./LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-2f8f78?style=flat-square"></a>
   <a href="./.github/workflows/ci.yml"><img alt="CI: pytest + fixture e2e" src="https://img.shields.io/badge/CI-pytest%20%2B%20fixture-brightgreen?style=flat-square"></a>
@@ -34,7 +34,7 @@ Premerge 是一个面向并行编码 agent 的合并前意图碰撞台账。它�
 
 <h2><img src="./assets/icons/download.svg" width="22" height="22" alt=""> 安装</h2>
 
-v0.1.0 从源码安装，需要 Python 3.12+。下面的克隆地址就是发布仓库：
+v0.2.0 从源码安装，需要 Python 3.12+。下面的克隆地址就是发布仓库：
 
 ```bash
 git clone https://github.com/SuperMarioYL/premerge
@@ -42,14 +42,14 @@ cd premerge
 python -m venv .venv
 . .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install .
-premerge --version            # 0.1.0
+premerge --version            # 0.2.0
 ```
 
 运行时依赖只有 `typer`、`PyYAML`、`rich`。没有服务、数据库或 API key。开发安装用 `pip install -e '.[dev]'`，测试用 `pytest -q`。
 
 <h2><img src="./assets/icons/bolt.svg" width="22" height="22" alt=""> 快速开始</h2>
 
-仓库自带一个确定性的 fixture：`demo/fixture/make_fixture.sh` 会创建六条分支，其中 `agent-auth` 和 `agent-refresh` 从不同行修同一个 `test_token_refresh`。以下命令在仓库根目录执行（承接上一节的安装），可以原样粘贴：
+仓库自带一个确定性的 fixture：`demo/fixture/make_fixture.sh` 会创建六条分支，其中 `agent-auth` 和 `agent-refresh` 从不同行修同一个 `test_token_refresh`，`agent-migrate-a` 和 `agent-migrate-b` 在同一个 `down_revision` 上各挂一个 Alembic revision。以下命令在仓库根目录执行（承接上一节的安装），可以原样粘贴：
 
 ```bash
 # 1. 建 fixture 并进入仓库
@@ -59,41 +59,63 @@ cd /tmp/premerge-demo/repo
 # 2. 写 .premerge/config.yaml
 premerge init
 
-# 3. 扫描两条 agent 分支
-premerge scan --base main --branch agent-auth --branch agent-refresh
+# 3. 扫描仓库里全部六条 agent 分支
+premerge scan --base main \
+  --branch agent-auth --branch agent-refresh \
+  --branch agent-migrate-a --branch agent-migrate-b \
+  --branch agent-deps-a --branch agent-deps-b
 ```
 
 ```
+COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000
+  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@
+  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@
+  decision: UNRESOLVED
 COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh
   agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():
   agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():
   decision: UNRESOLVED
-1 collision, 0 decided, 1 blocking
+COLLISION soft  dep_bump       dep::pyproject.toml::httpx
+  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [
+  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [
+  decision: UNRESOLVED
+COLLISION soft  symbol_add     symbol::python::bump_guard
+  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@
+  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@
+  decision: UNRESOLVED
+4 collisions, 0 decided, 2 blocking
 ledger: .premerge/ledger.yaml
 ```
 
-`gate` 在硬碰撞没有决定时以 1 退出：
+`gate` 在硬碰撞没有决定时以 1 退出；soft 碰撞只警告，不阻塞：
 
 ```bash
 premerge gate; echo "exit=$?"
 ```
 
 ```
+BLOCKING hard  migration_add  migration::migrations/versions::down_revision=base00000000
+  branches: agent-migrate-a, agent-migrate-b
+  decide:   premerge board --decide c72f37262=keep|merge|drop
 BLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh
   branches: agent-auth, agent-refresh
   decide:   premerge board --decide c5efeaab2=keep|merge|drop
-1 blocking collision, 0 soft warnings
+warning  soft  dep_bump       dep::pyproject.toml::httpx
+warning  soft  symbol_add     symbol::python::bump_guard
+2 blocking collisions, 2 soft warnings
 exit=1
 ```
 
-记下决定，台账状态变为 `DECIDED`，gate 放行：
+为两条硬碰撞记下决定，台账状态变为 `DECIDED`，gate 放行：
 
 ```bash
-premerge board --decide c5efeaab2=merge --note "merge both assertions"
+premerge board --decide c5efeaab2=merge --decide c72f37262=merge --note "merge both hard pairs"
 premerge gate; echo "exit=$?"
 ```
 
 ```
+warning  soft  dep_bump       dep::pyproject.toml::httpx
+warning  soft  symbol_add     symbol::python::bump_guard
 premerge gate: clean
 exit=0
 ```
@@ -104,11 +126,13 @@ exit=0
 premerge report
 ```
 
-collision id 由 `(kind, key, branches)` 的内容哈希得到；在这个 fixture 上固定为 `c5efeaab2`，换仓库时从上一条 `gate` 输出里取。
+collision id 由 `(kind, key, branches)` 的内容哈希得到；在这个 fixture 上固定为 `c5efeaab2` 和 `c72f37262`，换仓库时从上一条 `gate` 输出里取。
+
+`gate` 不只检查台账里的状态：它会重新解析台账记录的 `base` 和每条分支 SHA，并在仓库里存在未扫描的非 base 分支时直接失败，提示重跑 `premerge scan`；如果在 `premerge init` 写出的 `.premerge/config.yaml` 里加了 `branches` glob 列表，就只校验命中的分支。分支在扫描后新增提交、`base` 移动或分支无法解析时，`gate` 以非零退出并拒绝输出 `premerge gate: clean`。重扫时每条决定绑定碰撞 claims 的指纹（path / line / hunk / sig）；分支改写导致指纹变化时，旧决定不会被沿用，碰撞回到 `UNRESOLVED` 并在输出里要求重新确认。
 
 <h2><img src="./assets/icons/terminal.svg" width="22" height="22" alt=""> 演示</h2>
 
-一段约 23 秒的真实终端录像，覆盖 `init → scan → gate(1) → board → gate(0) → report`：
+一段约 26 秒的真实终端录像，覆盖 `init → scan(六条分支) → gate(1) → board → gate(0) → report`：
 
 ```bash
 asciinema play docs/demo/premerge-demo.cast
@@ -156,7 +180,15 @@ git diff (subprocess, read-only)
 schema: 1
 scan:
   base: main
+  base_sha: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
   branches: [agent-auth, agent-refresh]
+  refs:
+    agent-auth:
+      tip: 0b52ff1b41203b2d2617da6be3aaa9534219f019
+      merge_base: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
+    agent-refresh:
+      tip: bf960961130f75dc07a2484a1f474d7a15a972df
+      merge_base: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
 claims:
   - agent: agent-auth
     branch: agent-auth
@@ -174,6 +206,7 @@ collisions:
     claims: [agent-auth, agent-refresh]
     severity: hard
     status: DECIDED
+    fingerprint: bc09dc5a86043561
 decisions:
   - collision_id: c5efeaab2
     choose: merge
@@ -181,9 +214,10 @@ decisions:
     note: merge both assertions
     by: supermario_leo
     at: '2026-01-02T00:00:00+00:00'
+    fingerprint: bc09dc5a86043561
 ```
 
-`premerge init` 写出的配置可以逐类开关提取器：
+`premerge init` 写出的配置可以逐类开关提取器；另外可选 `branches` glob 列表限定 `gate` 的扫描范围（示例里扫描全部六条分支，所以不写这个键）：
 
 ```yaml
 schema: 1
@@ -195,7 +229,7 @@ kinds:
   dep_bump: true
 ```
 
-同一组 commit 重复 `scan` 会得到逐字节相同的 `ledger.yaml`：claims 与 decisions 都有稳定排序，文件里没有墙钟字段。`decisions[].at` 取的是 winner 分支 commit 的 committer 时间戳（UTC），由 commit 本身决定，与扫描时间无关。查看单条碰撞用 `premerge show <id>`：
+同一组 commit 重复 `scan` 会得到逐字节相同的 `ledger.yaml`：scan 记录解析后的 `base_sha` 和每条分支的 `{tip, merge_base}`，claims、collisions 与 decisions 都有稳定排序，文件里没有墙钟字段。`decisions[].at` 取的是 winner 分支 commit 的 committer 时间戳（UTC），由 commit 本身决定，与扫描时间无关。查看单条碰撞用 `premerge show <id>`：
 
 ```
 $ premerge show c5efeaab2
@@ -243,10 +277,10 @@ ledger: .premerge/ledger.yaml
 | `premerge scan --branch a --branch b` | 提取多条分支并写 ledger |
 | `premerge show <id>` | 打印一条碰撞的两侧位置 |
 | `premerge board` | 交互式或 `--decide` 记录 keep / merge / drop |
-| `premerge gate` | 有未决硬碰撞时退出 1 |
+| `premerge gate` | 有未决硬碰撞、分支或 base 已变动、或有未扫描的范围内分支时非零退出 |
 | `premerge report --format md` | 渲染可粘贴的碰撞矩阵 |
 
-v0.1 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol 按归一化名字比较，不做类型解析或跨语言解析；决定只写台账，不执行（不会自动 revert、删分支或强制合并）；台账按单仓库工作，不跨仓库或跨组织。硬碰撞的判定是固定的字符串规则，所以精确率取决于 key 的设计——这也是它不需要模型、可以在内网运行的原因。
+v0.2 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol 按归一化名字比较，不做类型解析或跨语言解析；决定只写台账，不执行（不会自动 revert、删分支或强制合并）；台账按单仓库工作，不跨仓库或跨组织。硬碰撞的判定是固定的字符串规则，所以精确率取决于 key 的设计——这也是它不需要模型、可以在内网运行的原因。
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> 与相邻工具的分工</h2>
 
@@ -273,7 +307,7 @@ v0.1 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol �
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> 路线图</h2>
 
-- **v0.1.0（当前）**：`claims` / `scan` / `board` / `gate` / `report` 全部可用；六分支 fixture；40 个测试；中英文文档与终端录像。
+- **v0.2.0（当前）**：`claims` / `scan` / `board` / `gate` / `report` 全部可用；台账绑定扫描时的 commit SHA 与 claims 指纹，`gate` 对过期台账和未扫描分支 fail closed；六分支 fixture；74 个测试；中英文文档与终端录像。
 - **下一步（候选，未承诺）**：Java / Rust 提取器；GitLab CI 模板；把 `report` 的 markdown 自动贴到 PR 的 GitHub App / GitLab bot；面向团队的托管决定审计；issue tracker 同步。
 - **不在计划内**：自动执行决定（revert / 删分支 / 强制合并）、用 LLM 做语义相似度、跨仓库台账。
 

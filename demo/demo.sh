@@ -53,8 +53,11 @@ pause 1.5
 run "$PREMERGE_BIN" init
 pause 2
 
-run "$PREMERGE_BIN" scan --base main --branch agent-auth --branch agent-refresh
-pause 4
+run "$PREMERGE_BIN" scan --base main \
+  --branch agent-auth --branch agent-refresh \
+  --branch agent-migrate-a --branch agent-migrate-b \
+  --branch agent-deps-a --branch agent-deps-b
+pause 6
 
 printf '\n$ premerge gate; echo "exit=$?"\n'
 set +e
@@ -64,10 +67,9 @@ set -e
 printf 'exit=%s\n' "$gate_code"
 pause 3.5
 
-collision_id="$(sed -n 's/^ *- id: //p' .premerge/ledger.yaml | head -n 1)"
-run "$PREMERGE_BIN" board --decide "$collision_id=merge" \
-  --note "merge both assertions"
-pause 3.5
+run "$PREMERGE_BIN" board --decide c5efeaab2=merge \
+  --decide c72f37262=merge --note "merge both hard pairs"
+pause 4
 
 printf '\n$ premerge gate; echo "exit=$?"\n'
 set +e

@@ -1,0 +1,92 @@
+{
+  "product": "Premerge",
+  "version": "0.2.0",
+  "tier": "polished",
+  "recorded_at": "2026-12-27",
+  "environment": {
+    "python": "Python 3.12.13",
+    "premerge": "premerge 0.2.0 (editable install of this repository)",
+    "fixture": "demo/fixture/make_fixture.sh",
+    "recording": "docs/demo/premerge-demo.cast"
+  },
+  "fixture_branches": [
+    "agent-auth",
+    "agent-deps-a",
+    "agent-deps-b",
+    "agent-migrate-a",
+    "agent-migrate-b",
+    "agent-refresh"
+  ],
+  "limitations": [
+    "Extractors cover Python, JavaScript/TypeScript and Go only.",
+    "Matching is deterministic key normalization; no LLM or semantic similarity.",
+    "Decisions are recorded in .premerge/ledger.yaml and never executed.",
+    "The ledger works per repository, not across repositories or organizations.",
+    "gate fails closed when recorded refs moved or in-scope branches were not scanned."
+  ],
+  "steps": [
+    {
+      "command": "bash demo/fixture/make_fixture.sh /tmp/premerge-demo/repo",
+      "cwd": ".",
+      "exit_code": 0,
+      "stdout": "fixture ready: /tmp/premerge-demo/repo\nagent-auth\nagent-deps-a\nagent-deps-b\nagent-migrate-a\nagent-migrate-b\nagent-refresh\nmain\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge init",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "wrote .premerge/config.yaml\nnext: premerge scan --base main --branch <agent-a> --branch <agent-b>\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge scan --base main --branch agent-auth --branch agent-refresh --branch agent-migrate-a --branch agent-migrate-b --branch agent-deps-a --branch agent-deps-b",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@\n  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@\n  decision: UNRESOLVED\nCOLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: UNRESOLVED\nCOLLISION soft  dep_bump       dep::pyproject.toml::httpx\n  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  decision: UNRESOLVED\nCOLLISION soft  symbol_add     symbol::python::bump_guard\n  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@\n  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@\n  decision: UNRESOLVED\n4 collisions, 0 decided, 2 blocking\nledger: .premerge/ledger.yaml\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge gate",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 1,
+      "stdout": "BLOCKING hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  branches: agent-migrate-a, agent-migrate-b\n  decide:   premerge board --decide c72f37262=keep|merge|drop\nBLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  branches: agent-auth, agent-refresh\n  decide:   premerge board --decide c5efeaab2=keep|merge|drop\nwarning  soft  dep_bump       dep::pyproject.toml::httpx\nwarning  soft  symbol_add     symbol::python::bump_guard\n2 blocking collisions, 2 soft warnings\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge board --decide c5efeaab2=merge --decide c72f37262=merge --note \"merge both hard pairs\"",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@\n  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@\n  decision: DECIDED merge winner=agent-migrate-a  note: merge both hard pairs\nCOLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both hard pairs\nCOLLISION soft  dep_bump       dep::pyproject.toml::httpx\n  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  decision: UNRESOLVED\nCOLLISION soft  symbol_add     symbol::python::bump_guard\n  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@\n  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@\n  decision: UNRESOLVED\n4 collisions, 2 decided, 0 blocking\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge gate",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "warning  soft  dep_bump       dep::pyproject.toml::httpx\nwarning  soft  symbol_add     symbol::python::bump_guard\npremerge gate: clean\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge show c5efeaab2",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "collision c5efeaab2\n  kind:     test_fix\n  key:      test::tests/test_auth.py::test_token_refresh\n  severity: hard\n  status:   DECIDED\n  claims:\n    agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n    agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both hard pairs\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge report",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 0,
+      "stdout": "# Premerge collision report\n\n- base: `main`\n- branches: `agent-auth`, `agent-deps-a`, `agent-deps-b`, `agent-migrate-a`, `agent-migrate-b`, `agent-refresh`\n\n## Collision matrix\n\n| severity | kind | key | agent-auth | agent-deps-a | agent-deps-b | agent-migrate-a | agent-migrate-b | agent-refresh | status |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| hard | migration_add | `migration::migrations/versions::down_revision=base00000000` | — | — | — | L1 | L1 | — | DECIDED (merge) |\n| hard | test_fix | `test::tests/test_auth.py::test_token_refresh` | L4 | — | — | — | — | L4 | DECIDED (merge) |\n| soft | dep_bump | `dep::pyproject.toml::httpx` | — | L6 | L6 | — | — | — | UNRESOLVED |\n| soft | symbol_add | `symbol::python::bump_guard` | — | L4 | L4 | — | — | — | UNRESOLVED |\n\n## Decisions\n\n- `c5efeaab2` **merge** (winner: `agent-auth`) — merge both hard pairs\n- `c72f37262` **merge** (winner: `agent-migrate-a`) — merge both hard pairs\n\n## Summary\n\n4 collisions · 2 hard · 2 soft · 2 decided · 0 blocking\n",
+      "stderr": ""
+    },
+    {
+      "command": "premerge gate  # after a new commit on agent-auth without rescanning",
+      "cwd": "/tmp/premerge-demo/repo",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "premerge: ledger is stale; re-run `premerge scan`: branch 'agent-auth' moved since scan\n"
+    }
+  ]
+}

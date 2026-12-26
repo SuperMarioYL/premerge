@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SuperMarioYL/premerge/releases"><img alt="version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2f8f78?style=flat-square"></a>
+  <a href="https://github.com/SuperMarioYL/premerge/releases"><img alt="version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2f8f78?style=flat-square"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white">
   <a href="./LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-2f8f78?style=flat-square"></a>
   <a href="./.github/workflows/ci.yml"><img alt="CI: pytest + fixture e2e" src="https://img.shields.io/badge/CI-pytest%20%2B%20fixture-brightgreen?style=flat-square"></a>
@@ -34,7 +34,7 @@ When parallel agents divide work in the language of "you own this skill / this t
 
 <h2><img src="./assets/icons/download.svg" width="22" height="22" alt=""> Install</h2>
 
-v0.1.0 installs from source and needs Python 3.12+. The clone URL below is the published repository:
+v0.2.0 installs from source and needs Python 3.12+. The clone URL below is the published repository:
 
 ```bash
 git clone https://github.com/SuperMarioYL/premerge
@@ -42,14 +42,14 @@ cd premerge
 python -m venv .venv
 . .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install .
-premerge --version            # 0.1.0
+premerge --version            # 0.2.0
 ```
 
 The runtime dependencies are `typer`, `PyYAML` and `rich`. No service, database or API key. For development use `pip install -e '.[dev]'` and run the suite with `pytest -q`.
 
 <h2><img src="./assets/icons/bolt.svg" width="22" height="22" alt=""> Quickstart</h2>
 
-The repository ships a deterministic fixture: `demo/fixture/make_fixture.sh` creates six branches, and `agent-auth` and `agent-refresh` fix the same `test_token_refresh` from different lines. Run these from the repository root (continuing the install section); every command can be pasted as-is:
+The repository ships a deterministic fixture: `demo/fixture/make_fixture.sh` creates six branches. `agent-auth` and `agent-refresh` fix the same `test_token_refresh` from different lines, and `agent-migrate-a` / `agent-migrate-b` each hang a new Alembic revision off the same `down_revision`. Run these from the repository root (continuing the install section); every command can be pasted as-is:
 
 ```bash
 # 1. build the fixture and enter it
@@ -59,41 +59,63 @@ cd /tmp/premerge-demo/repo
 # 2. write .premerge/config.yaml
 premerge init
 
-# 3. scan both agent branches
-premerge scan --base main --branch agent-auth --branch agent-refresh
+# 3. scan all six agent branches in the repository
+premerge scan --base main \
+  --branch agent-auth --branch agent-refresh \
+  --branch agent-migrate-a --branch agent-migrate-b \
+  --branch agent-deps-a --branch agent-deps-b
 ```
 
 ```
+COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000
+  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@
+  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@
+  decision: UNRESOLVED
 COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh
   agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():
   agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():
   decision: UNRESOLVED
-1 collision, 0 decided, 1 blocking
+COLLISION soft  dep_bump       dep::pyproject.toml::httpx
+  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [
+  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [
+  decision: UNRESOLVED
+COLLISION soft  symbol_add     symbol::python::bump_guard
+  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@
+  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@
+  decision: UNRESOLVED
+4 collisions, 0 decided, 2 blocking
 ledger: .premerge/ledger.yaml
 ```
 
-`gate` exits 1 while the hard collision is undecided:
+`gate` exits 1 while the hard collisions are undecided; soft collisions warn without blocking:
 
 ```bash
 premerge gate; echo "exit=$?"
 ```
 
 ```
+BLOCKING hard  migration_add  migration::migrations/versions::down_revision=base00000000
+  branches: agent-migrate-a, agent-migrate-b
+  decide:   premerge board --decide c72f37262=keep|merge|drop
 BLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh
   branches: agent-auth, agent-refresh
   decide:   premerge board --decide c5efeaab2=keep|merge|drop
-1 blocking collision, 0 soft warnings
+warning  soft  dep_bump       dep::pyproject.toml::httpx
+warning  soft  symbol_add     symbol::python::bump_guard
+2 blocking collisions, 2 soft warnings
 exit=1
 ```
 
-Record the decision, the ledger moves to `DECIDED`, and the gate opens:
+Record decisions for both hard collisions, the ledger moves to `DECIDED`, and the gate opens:
 
 ```bash
-premerge board --decide c5efeaab2=merge --note "merge both assertions"
+premerge board --decide c5efeaab2=merge --decide c72f37262=merge --note "merge both hard pairs"
 premerge gate; echo "exit=$?"
 ```
 
 ```
+warning  soft  dep_bump       dep::pyproject.toml::httpx
+warning  soft  symbol_add     symbol::python::bump_guard
 premerge gate: clean
 exit=0
 ```
@@ -104,11 +126,13 @@ Finally, render the collision matrix as markdown you can paste into a pull reque
 premerge report
 ```
 
-The collision id is a content hash of `(kind, key, branches)`. On this fixture it is always `c5efeaab2`; in your own repository, take it from the `gate` output above.
+The collision id is a content hash of `(kind, key, branches)`. On this fixture the two hard ids are always `c5efeaab2` and `c72f37262`; in your own repository, take them from the `gate` output above.
+
+`gate` does not just trust the stored ledger status: it re-resolves the recorded `base` and every branch SHA, and fails closed with an instruction to re-run `premerge scan` when an in-scope repository branch is missing from the scan. If `.premerge/config.yaml` adds a `branches` glob list, only matching branches are checked. A commit added after the scan, a moved base or an unresolvable branch makes `gate` exit non-zero instead of printing `premerge gate: clean`. On rescan each decision is bound to a fingerprint of the colliding claims (path / line / hunk / sig); when a branch rewrite changes that fingerprint the old decision is not carried forward, the collision returns to `UNRESOLVED`, and the output asks for re-confirmation.
 
 <h2><img src="./assets/icons/terminal.svg" width="22" height="22" alt=""> Demo</h2>
 
-A real 23-second terminal recording covering `init → scan → gate(1) → board → gate(0) → report`:
+A real 26-second terminal recording covering `init → scan (six branches) → gate(1) → board → gate(0) → report`:
 
 ```bash
 asciinema play docs/demo/premerge-demo.cast
@@ -156,7 +180,15 @@ The ledger is `.premerge/ledger.yaml`, schema version 1:
 schema: 1
 scan:
   base: main
+  base_sha: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
   branches: [agent-auth, agent-refresh]
+  refs:
+    agent-auth:
+      tip: 0b52ff1b41203b2d2617da6be3aaa9534219f019
+      merge_base: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
+    agent-refresh:
+      tip: bf960961130f75dc07a2484a1f474d7a15a972df
+      merge_base: 8aa739af6053e8ae5f3113678f17b0af2479e5f6
 claims:
   - agent: agent-auth
     branch: agent-auth
@@ -174,6 +206,7 @@ collisions:
     claims: [agent-auth, agent-refresh]
     severity: hard
     status: DECIDED
+    fingerprint: bc09dc5a86043561
 decisions:
   - collision_id: c5efeaab2
     choose: merge
@@ -181,9 +214,10 @@ decisions:
     note: merge both assertions
     by: supermario_leo
     at: '2026-01-02T00:00:00+00:00'
+    fingerprint: bc09dc5a86043561
 ```
 
-`premerge init` writes a config that can switch each extractor on or off:
+`premerge init` writes a config that can switch each extractor on or off; an optional `branches` glob list narrows the scan scope that `gate` checks (the quickstart scans all six branches, so the key is absent):
 
 ```yaml
 schema: 1
@@ -195,7 +229,7 @@ kinds:
   dep_bump: true
 ```
 
-Scanning the same commits twice produces a byte-identical `ledger.yaml`: claims and decisions are sorted, and the file has no wall-clock fields. `decisions[].at` is the winner branch commit's committer timestamp in UTC, so it is fixed by the commits and does not depend on when you scan. Inspect one collision with `premerge show <id>`:
+Scanning the same commits twice produces a byte-identical `ledger.yaml`: the scan records the resolved `base_sha` and each branch's `{tip, merge_base}`, claims, collisions and decisions are sorted, and the file has no wall-clock fields. `decisions[].at` is the winner branch commit's committer timestamp in UTC, so it is fixed by the commits and does not depend on when you scan. Inspect one collision with `premerge show <id>`:
 
 ```
 $ premerge show c5efeaab2
@@ -243,10 +277,10 @@ Command reference:
 | `premerge scan --branch a --branch b` | extract several branches and write the ledger |
 | `premerge show <id>` | print one collision and both sides' locations |
 | `premerge board` | record keep / merge / drop interactively or with `--decide` |
-| `premerge gate` | exit 1 while a hard collision is unresolved |
+| `premerge gate` | exit non-zero while a hard collision is unresolved, a ref moved, or an in-scope branch was not scanned |
 | `premerge report --format md` | render the paste-ready collision matrix |
 
-v0.1 boundaries: extractors cover Python, JavaScript/TypeScript and Go; symbols are compared by normalized name with no type or cross-language resolution; decisions are only written to the ledger and never executed (no automatic revert, branch deletion or forced merge); the ledger works per repository, not across repositories or organizations. Hard severity is a fixed string rule, so precision depends on the key design — which is also why no model is involved and the tool runs on an intranet.
+v0.2 boundaries: extractors cover Python, JavaScript/TypeScript and Go; symbols are compared by normalized name with no type or cross-language resolution; decisions are only written to the ledger and never executed (no automatic revert, branch deletion or forced merge); the ledger works per repository, not across repositories or organizations. Hard severity is a fixed string rule, so precision depends on the key design — which is also why no model is involved and the tool runs on an intranet.
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> Division of responsibility</h2>
 
@@ -273,7 +307,7 @@ It starts with a 45-minute call: you mirror one repository, we run `premerge sca
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> Roadmap</h2>
 
-- **v0.1.0 (current)**: `claims`, `scan`, `board`, `gate` and `report` all work; six-branch fixture; 40 tests; bilingual docs and a terminal recording.
+- **v0.2.0 (current)**: `claims`, `scan`, `board`, `gate` and `report` all work; the ledger binds scanned commit SHAs and claim fingerprints, and `gate` fails closed on stale ledgers and unscanned branches; six-branch fixture; 74 tests; bilingual docs and a terminal recording.
 - **Next (candidates, not commitments)**: Java / Rust extractors; a GitLab CI template; a GitHub App / GitLab bot that posts the `report` markdown to a pull request; hosted decision audit for teams; issue-tracker sync.
 - **Not planned**: executing decisions (revert / branch deletion / forced merge), LLM-based semantic similarity, cross-repository ledgers.
 

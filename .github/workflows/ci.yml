@@ -63,7 +63,10 @@ jobs:
           cd "$work/repo"
 
           premerge init
-          premerge scan --base main --branch agent-auth --branch agent-refresh
+          premerge scan --base main \
+            --branch agent-auth --branch agent-refresh \
+            --branch agent-migrate-a --branch agent-migrate-b \
+            --branch agent-deps-a --branch agent-deps-b
 
           set +e
           premerge gate
@@ -71,12 +74,10 @@ jobs:
           set -e
           test "$status" -eq 1
 
-          collision_id="$(sed -n 's/^ *- id: //p' .premerge/ledger.yaml | head -n 1)"
-          test -n "$collision_id"
-
-          premerge board --decide "$collision_id=merge" --note "ci smoke"
+          premerge board --decide c5efeaab2=merge \
+            --decide c72f37262=merge --note "ci smoke"
           premerge gate
           premerge report > report.md
           grep -q "## Collision matrix" report.md
           grep -q "DECIDED (merge)" report.md
-          echo "fixture e2e ok: $collision_id"
+          echo "fixture e2e ok: c5efeaab2 c72f37262"

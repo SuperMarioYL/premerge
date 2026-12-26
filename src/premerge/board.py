@@ -52,6 +52,11 @@ def claim_rows(ledger: dict[str, Any], collision: dict[str, Any]) -> list[dict]:
 def _decision_line(ledger: dict[str, Any], collision: dict[str, Any]) -> str:
     decision = decision_for(ledger, collision["id"])
     if decision is None:
+        if collision.get("reconfirm"):
+            return (
+                f"decision: {collision['status']} "
+                "(claims changed since the prior decision; re-confirmation required)"
+            )
         return f"decision: {collision['status']}"
     winner = decision.get("winner") or "-"
     note = decision.get("note") or ""
@@ -148,6 +153,8 @@ def render_report(ledger: dict[str, Any]) -> str:
         decision = decision_for(ledger, collision["id"])
         if decision:
             status = f"{status} ({decision['choose']})"
+        elif collision.get("reconfirm"):
+            status = f"{status} (re-confirm)"
         cells.append(status)
         lines.append("| " + " | ".join(_escape_cell(cell) for cell in cells) + " |")
 
