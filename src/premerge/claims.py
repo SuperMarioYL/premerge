@@ -558,18 +558,51 @@ def _parse_pyproject(text: str, path: str) -> dict[str, str]:
             path, "dep_bump", type(exc).__name__, str(exc)
         ) from exc
 
-    specs: dict[str, str] = {}
-    project = data.get("project", {}) or {}
-    for raw in project.get("dependencies", []) or []:
-        if isinstance(raw, str):
-            _add_requirement(specs, raw)
-    for group in (project.get("optional-dependencies", {}) or {}).values():
-        for raw in group or []:
-            if isinstance(raw, str):
-                _add_requirement(specs, raw)
+    def require_table(value: object, label: str) -> dict:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ClaimExtractionError(
+                path,
+                "dep_bump",
+                "TOMLStructureError",
+                f"{label} must be a table, got {type(value).__name__}",
+            )
+        return value
 
-    poetry = (data.get("tool", {}) or {}).get("poetry", {}) or {}
-    for raw_name, value in (poetry.get("dependencies", {}) or {}).items():
+    def require_string_list(value: object, label: str) -> list[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) for item in value
+        ):
+            raise ClaimExtractionError(
+                path,
+                "dep_bump",
+                "TOMLStructureError",
+                f"{label} must be a list of strings, got {type(value).__name__}",
+            )
+        return value
+
+    specs: dict[str, str] = {}
+    project = require_table(data.get("project"), "project")
+    for raw in require_string_list(
+        project.get("dependencies"), "project.dependencies"
+    ):
+        _add_requirement(specs, raw)
+    for group_name, group in require_table(
+        project.get("optional-dependencies"), "project.optional-dependencies"
+    ).items():
+        for raw in require_string_list(
+            group, f"project.optional-dependencies.{group_name}"
+        ):
+            _add_requirement(specs, raw)
+
+    tool = require_table(data.get("tool"), "tool")
+    poetry = require_table(tool.get("poetry"), "tool.poetry")
+    for raw_name, value in require_table(
+        poetry.get("dependencies"), "tool.poetry.dependencies"
+    ).items():
         package = raw_name.split("[")[0].strip().lower()
         if package == "python":
             continue
@@ -587,6 +620,13 @@ def _parse_package_json(text: str, path: str) -> dict[str, str]:
         raise ClaimExtractionError(
             path, "dep_bump", type(exc).__name__, str(exc)
         ) from exc
+    if not isinstance(data, dict):
+        raise ClaimExtractionError(
+            path,
+            "dep_bump",
+            "JSONStructureError",
+            f"top-level value must be an object, got {type(data).__name__}",
+        )
     specs: dict[str, str] = {}
     for field in (
         "dependencies",
@@ -594,44 +634,116 @@ def _parse_package_json(text: str, path: str) -> dict[str, str]:
         "optionalDependencies",
         "peerDependencies",
     ):
-        for package, spec in (data.get(field, {}) or {}).items():
+        block = data.get(field)
+        if block is None:
+            continue
+        if not isinstance(block, dict):
+            raise ClaimExtractionError(
+                path,
+                "dep_bump",
+                "JSONStructureError",
+                f"{field} must be an object, got {type(block).__name__}",
+            )
+        for package, spec in block.items():
             specs[package.lower()] = str(spec)
     return specs
 
 
 def _parse_go_mod(text: str, path: str) -> dict[str, str]:
     specs: dict[str, str] = {}
-    in_block = False
+    block: str | None = None
+    has_module = False
+
+    def malformed(lineno: int, detail: str) -> ClaimExtractionError:
+        return ClaimExtractionError(
+            path,
+            "dep_bump",
+            "GoModParseError",
+            f"line {lineno}: {detail}",
+        )
+
+    def require_entry(lineno: int, entry: str) -> None:
+        fields = entry.split()
+        if len(fields) != 2 or not fields[1].startswith("v"):
+            raise malformed(
+                lineno, f"malformed require entry {entry!r}"
+            )
+        specs[fields[0].lower()] = fields[1]
+
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.split("//")[0].strip()
         if not stripped:
             continue
-        if stripped.startswith("require ("):
-            in_block = True
+        if block is not None:
+            if stripped == ")":
+                block = None
+                continue
+            if block == "require":
+                require_entry(lineno, stripped)
+            elif block == "replace":
+                if "=>" not in stripped:
+                    raise malformed(
+                        lineno, f"malformed replace entry {stripped!r}"
+                    )
+            elif block == "exclude":
+                if len(stripped.split()) != 2:
+                    raise malformed(
+                        lineno, f"malformed exclude entry {stripped!r}"
+                    )
             continue
-        if in_block and stripped == ")":
-            in_block = False
+
+        parts = stripped.split(None, 1)
+        head = parts[0]
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        if rest == "(":
+            if head not in {"require", "replace", "exclude", "retract"}:
+                raise malformed(
+                    lineno, f"unexpected block directive {stripped!r}"
+                )
+            block = head
             continue
-        if in_block:
-            fields = stripped.split()
-        elif stripped.startswith("require "):
-            fields = stripped[len("require ") :].split()
+        if head == "module":
+            if not rest:
+                raise malformed(lineno, "module directive requires a path")
+            has_module = True
+        elif head in {"go", "toolchain"}:
+            if not rest:
+                raise malformed(
+                    lineno, f"{head} directive requires a value"
+                )
+        elif head == "require":
+            require_entry(lineno, rest)
+        elif head == "replace":
+            if "=>" not in rest:
+                raise malformed(
+                    lineno, f"malformed replace entry {rest!r}"
+                )
+        elif head == "exclude":
+            if len(rest.split()) != 2:
+                raise malformed(
+                    lineno, f"malformed exclude entry {rest!r}"
+                )
+        elif head in {"retract", "tool", "godebug"}:
+            if not rest:
+                raise malformed(
+                    lineno, f"{head} directive requires a value"
+                )
         else:
-            continue
-        if len(fields) != 2 or not fields[1].startswith("v"):
-            raise ClaimExtractionError(
-                path,
-                "dep_bump",
-                "GoModParseError",
-                f"line {lineno}: malformed require entry {stripped!r}",
-            )
-        specs[fields[0].lower()] = fields[1]
-    if in_block:
+            raise malformed(lineno, f"unrecognized directive {stripped!r}")
+
+    if block is not None:
         raise ClaimExtractionError(
             path,
             "dep_bump",
             "GoModParseError",
-            "unterminated require block",
+            f"unterminated {block} block",
+        )
+    if not has_module:
+        raise ClaimExtractionError(
+            path,
+            "dep_bump",
+            "GoModParseError",
+            "missing module directive",
         )
     return specs
 

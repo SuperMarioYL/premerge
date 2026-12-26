@@ -370,12 +370,22 @@ def test_syntax_error_raises_with_path_and_error_type() -> None:
     ("path", "content", "error_type"),
     [
         ("pyproject.toml", '[project\nname = "fixture-app"\n', "TOMLDecodeError"),
+        ("pyproject.toml", 'project = "fixture-app"\n', "TOMLStructureError"),
+        (
+            "pyproject.toml",
+            '[project]\ndependencies = "httpx>=0.27"\n',
+            "TOMLStructureError",
+        ),
         ("package.json", '{"dependencies": {', "JSONDecodeError"),
+        ("package.json", "[]", "JSONStructureError"),
+        ("package.json", '{"dependencies": []}', "JSONStructureError"),
         (
             "go.mod",
             "module example.com/fixture\n\nrequire (\n    github.com/pkg/errors v0.9.1\n",
             "GoModParseError",
         ),
+        ("go.mod", "this is not a go.mod file at all\n", "GoModParseError"),
+        ("go.mod", "go 1.22\n", "GoModParseError"),
     ],
 )
 def test_malformed_manifest_raises_with_path_and_error_type(
@@ -387,6 +397,32 @@ def test_malformed_manifest_raises_with_path_and_error_type(
     assert exc.path == path
     assert exc.error_type == error_type
     assert path in str(exc)
+
+
+def test_go_mod_accepts_module_without_requires() -> None:
+    assert claims_mod._parse_go_mod(
+        "module example.com/tool\n\ngo 1.22\n", "go.mod"
+    ) == {}
+
+
+def test_go_mod_parses_require_and_replace_directives() -> None:
+    text = (
+        "module example.com/tool\n"
+        "\n"
+        "go 1.22\n"
+        "\n"
+        "require (\n"
+        "    github.com/pkg/errors v0.9.1 // indirect\n"
+        ")\n"
+        "\n"
+        "require golang.org/x/sys v0.18.0\n"
+        "\n"
+        "replace github.com/old/dep => ../dep\n"
+    )
+    assert claims_mod._parse_go_mod(text, "go.mod") == {
+        "github.com/pkg/errors": "v0.9.1",
+        "golang.org/x/sys": "v0.18.0",
+    }
 
 
 def _commit_on_branch(repo: Path, branch: str, files: dict[str, str]) -> None:
@@ -476,12 +512,19 @@ def test_scan_and_claims_fail_loudly_on_syntax_error(repo_copy: Path) -> None:
             '[project\nname = "fixture-app"\n',
             "TOMLDecodeError",
         ),
+        (
+            "pyproject.toml",
+            'project = "fixture-app"\n',
+            "TOMLStructureError",
+        ),
         ("package.json", '{"dependencies": {', "JSONDecodeError"),
+        ("package.json", "[]", "JSONStructureError"),
         (
             "go.mod",
             "module example.com/fixture\n\nrequire (\n    github.com/pkg/errors v0.9.1\n",
             "GoModParseError",
         ),
+        ("go.mod", "this is not a go.mod file at all\n", "GoModParseError"),
     ],
 )
 def test_scan_fails_loudly_on_malformed_manifest(
