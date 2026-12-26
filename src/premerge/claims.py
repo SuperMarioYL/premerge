@@ -649,6 +649,14 @@ def _parse_package_json(text: str, path: str) -> dict[str, str]:
     return specs
 
 
+# Block forms accepted by the go.mod grammar. Only require entries contribute
+# dependency claims; the other blocks still have to be recognized so valid
+# files are not reported as parse errors.
+_GO_MOD_BLOCK_DIRECTIVES = frozenset(
+    {"require", "replace", "exclude", "retract", "tool", "godebug"}
+)
+
+
 def _parse_go_mod(text: str, path: str) -> dict[str, str]:
     specs: dict[str, str] = {}
     block: str | None = None
@@ -696,7 +704,7 @@ def _parse_go_mod(text: str, path: str) -> dict[str, str]:
         head = parts[0]
         rest = parts[1].strip() if len(parts) > 1 else ""
         if rest == "(":
-            if head not in {"require", "replace", "exclude", "retract"}:
+            if head not in _GO_MOD_BLOCK_DIRECTIVES:
                 raise malformed(
                     lineno, f"unexpected block directive {stripped!r}"
                 )

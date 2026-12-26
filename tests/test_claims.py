@@ -425,6 +425,29 @@ def test_go_mod_parses_require_and_replace_directives() -> None:
     }
 
 
+def test_go_mod_accepts_tool_and_godebug_blocks() -> None:
+    text = (
+        "module example.com/tool\n"
+        "\n"
+        "go 1.24\n"
+        "\n"
+        "tool (\n"
+        "    example.com/tool/cmd/helper\n"
+        ")\n"
+        "\n"
+        "godebug (\n"
+        "    default=go1.21\n"
+        ")\n"
+        "\n"
+        "require (\n"
+        "    github.com/spf13/cobra v1.9.0\n"
+        ")\n"
+    )
+    assert claims_mod._parse_go_mod(text, "go.mod") == {
+        "github.com/spf13/cobra": "v1.9.0",
+    }
+
+
 def _commit_on_branch(repo: Path, branch: str, files: dict[str, str]) -> None:
     subprocess.run(
         ["git", "-C", str(repo), "checkout", "-q", "-b", branch],
@@ -547,3 +570,30 @@ def test_scan_fails_loudly_on_malformed_manifest(
     assert relative in result.output
     assert error_type in result.output
     assert not (repo_copy / ".premerge" / "ledger.yaml").exists()
+
+
+def test_claims_accept_valid_go_mod_with_tool_and_godebug_blocks(
+    repo_copy: Path,
+) -> None:
+    text = (
+        "module example.com/fixture\n"
+        "\n"
+        "go 1.24\n"
+        "\n"
+        "tool (\n"
+        "    example.com/fixture/cmd/helper\n"
+        ")\n"
+        "\n"
+        "godebug (\n"
+        "    default=go1.21\n"
+        ")\n"
+        "\n"
+        "require github.com/spf13/cobra v1.9.0\n"
+    )
+    _commit_on_branch(repo_copy, "agent-go-mod", {"go.mod": text})
+    result = runner.invoke(
+        app,
+        ["claims", "--repo", str(repo_copy), "--branch", "agent-go-mod"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "dep::go.mod::github.com/spf13/cobra" in result.output
