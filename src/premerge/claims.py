@@ -20,6 +20,30 @@ from . import diff
 
 CLAIM_KINDS = ("test_fix", "symbol_add", "migration_add", "dep_bump")
 
+
+class ClaimExtractionError(RuntimeError):
+    """A changed file could not be parsed, so its claims are unknown.
+
+    Swallowing a parse failure would make a broken file look empty and hide
+    any collision it participates in, so callers fail loudly instead.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        kind: str,
+        error_type: str,
+        detail: str = "",
+    ) -> None:
+        self.path = path
+        self.kind = kind
+        self.error_type = error_type
+        message = f"cannot parse {path} ({kind}): {error_type}"
+        if detail:
+            message += f": {detail}"
+        super().__init__(message)
+
+
 _LANG_BY_SUFFIX = {
     ".py": "python",
     ".js": "javascript",
@@ -120,13 +144,17 @@ def _claims_for_change(
     suffix = PurePosixPath(path).suffix.lower()
     is_test = _is_test_file(path)
     is_migration = _is_migration(path)
-    new_src = diff.file_at(repo, branch_rev, path) or ""
+    new_src = diff.file_at(repo, branch_rev, path)
+    if new_src is None:
+        new_src = ""
+    old_src = diff.file_at(repo, merge_base, path)
+    old_text = old_src or ""
 
     claims: list[Claim] = []
 
     if config.enabled("test_fix") and is_test:
         claims.extend(
-            _test_claims(base, branch, change, new_src)
+            _test_claims(base, branch, change, new_src, old_text)
         )
 
     if (
@@ -135,9 +163,8 @@ def _claims_for_change(
         and not is_test
         and not is_migration
     ):
-        old_src = diff.file_at(repo, merge_base, path) or ""
         claims.extend(
-            _symbol_claims(base, branch, change, new_src, old_src, suffix)
+            _symbol_claims(base, branch, change, new_src, old_text, suffix)
         )
 
     if (
@@ -149,7 +176,6 @@ def _claims_for_change(
         claims.extend(_migration_claims(base, branch, change, new_src, suffix))
 
     if config.enabled("dep_bump") and _is_manifest(path):
-        old_src = diff.file_at(repo, merge_base, path) or ""
         claims.extend(_dep_claims(base, branch, change, old_src, new_src))
 
     return claims
@@ -184,11 +210,14 @@ def _is_manifest(path: str) -> bool:
 # test definitions
 
 
-def _parse_python(src: str) -> ast.Module | None:
+def _parse_python(src: str, path: str, kind: str) -> ast.Module:
     try:
         return ast.parse(src)
-    except SyntaxError:
-        return None
+    except (SyntaxError, ValueError) as exc:
+        detail = str(exc)
+        raise ClaimExtractionError(
+            path, kind, type(exc).__name__, detail
+        ) from exc
 
 
 def _test_definitions(tree: ast.Module) -> list[tuple[tuple[str, ...], ast.AST]]:
@@ -220,22 +249,56 @@ def _definition_span(node: ast.AST) -> tuple[int, int]:
     return start, node.end_lineno or node.lineno
 
 
+def _new_side_touch(change: diff.FileChange, start: int, end: int) -> diff.Hunk | None:
+    """First hunk with new-side lines overlapping ``[start, end]``.
+
+    Deletion-only hunks have ``new_count == 0``; their collapsed
+    ``new_range`` is a fabricated point that must not attribute a test.
+    """
+    for hunk in change.hunks:
+        if hunk.new_count <= 0:
+            continue
+        low = hunk.new_start
+        high = hunk.new_start + hunk.new_count - 1
+        if low <= end and start <= high:
+            return hunk
+    return None
+
+
+def _old_deletion_touch(
+    change: diff.FileChange, start: int, end: int
+) -> diff.Hunk | None:
+    """First deletion-only hunk whose old-side lines overlap ``[start, end]``."""
+    for hunk in change.hunks:
+        if hunk.new_count != 0:
+            continue
+        low = hunk.old_start
+        high = hunk.old_start + max(hunk.old_count, 1) - 1
+        if low <= end and start <= high:
+            return hunk
+    return None
+
+
 def _test_claims(
     base: str,
     branch: str,
     change: diff.FileChange,
     new_src: str,
+    old_src: str = "",
 ) -> list[Claim]:
-    tree = _parse_python(new_src)
-    if tree is None:
-        return []
+    new_tree = _parse_python(new_src, change.path, "test_fix")
+    old_tree = (
+        _parse_python(old_src, change.path, "test_fix") if old_src else None
+    )
 
-    lines = new_src.splitlines()
     claims: list[Claim] = []
-    for qualname, node in _test_definitions(tree):
-        hunk = change.touch(*_definition_span(node))
-        if hunk is None:
-            continue
+
+    def add(
+        qualname: tuple[str, ...],
+        node: ast.AST,
+        hunk: diff.Hunk,
+        lines: list[str],
+    ) -> None:
         key = "test::" + change.path + "::" + "::".join(qualname)
         sig = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else ""
         claims.append(
@@ -251,6 +314,22 @@ def _test_claims(
                 sig=sig[:160],
             )
         )
+
+    new_lines = new_src.splitlines()
+    for qualname, node in _test_definitions(new_tree):
+        hunk = _new_side_touch(change, *_definition_span(node))
+        if hunk is None:
+            continue
+        add(qualname, node, hunk, new_lines)
+
+    if old_tree is not None:
+        old_lines = old_src.splitlines()
+        for qualname, node in _test_definitions(old_tree):
+            hunk = _old_deletion_touch(change, *_definition_span(node))
+            if hunk is None:
+                continue
+            add(qualname, node, hunk, old_lines)
+
     return claims
 
 
@@ -276,10 +355,10 @@ _GO_PATTERNS = (
 )
 
 
-def _symbols(src: str, suffix: str) -> dict[str, tuple[int, str]]:
+def _symbols(src: str, suffix: str, path: str) -> dict[str, tuple[int, str]]:
     """Map normalized symbol name -> (line, original name)."""
     if suffix == ".py":
-        return _python_symbols(src)
+        return _python_symbols(src, path)
     if suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
         return _pattern_symbols(src, _JS_PATTERNS)
     if suffix == ".go":
@@ -287,10 +366,8 @@ def _symbols(src: str, suffix: str) -> dict[str, tuple[int, str]]:
     return {}
 
 
-def _python_symbols(src: str) -> dict[str, tuple[int, str]]:
-    tree = _parse_python(src)
-    if tree is None:
-        return {}
+def _python_symbols(src: str, path: str) -> dict[str, tuple[int, str]]:
+    tree = _parse_python(src, path, "symbol_add")
 
     found: dict[str, tuple[int, str]] = {}
 
@@ -336,8 +413,8 @@ def _symbol_claims(
     old_src: str,
     suffix: str,
 ) -> list[Claim]:
-    new_symbols = _symbols(new_src, suffix)
-    old_symbols = _symbols(old_src, suffix)
+    new_symbols = _symbols(new_src, suffix, change.path)
+    old_symbols = _symbols(old_src, suffix, change.path)
     lang = _LANG_BY_SUFFIX[suffix]
     fallback_hunk = change.hunks[0].header if change.hunks else ""
 
@@ -403,10 +480,8 @@ def _migration_assignments(tree: ast.Module) -> Iterable[tuple[str, ast.AST]]:
             yield target.id, node.value
 
 
-def _migration_info(src: str) -> dict[str, str | None]:
-    tree = _parse_python(src)
-    if tree is None:
-        return {}
+def _migration_info(src: str, path: str) -> dict[str, str | None]:
+    tree = _parse_python(src, path, "migration_add")
     return {
         field: _migration_value(value)
         for field, value in _migration_assignments(tree)
@@ -426,7 +501,7 @@ def _migration_claims(
         revision = PurePosixPath(change.path).stem
         sig = f"revision={revision} (filename stem)"
     else:
-        info = _migration_info(new_src)
+        info = _migration_info(new_src, change.path)
         revision = info.get("revision") or PurePosixPath(change.path).stem
         parts = [f"revision={revision}"]
         if "down_revision" in info:
@@ -475,11 +550,13 @@ def _add_requirement(specs: dict[str, str], raw: str) -> None:
     specs[package] = match.group(2).strip()
 
 
-def _parse_pyproject(text: str) -> dict[str, str]:
+def _parse_pyproject(text: str, path: str) -> dict[str, str]:
     try:
         data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return {}
+    except tomllib.TOMLDecodeError as exc:
+        raise ClaimExtractionError(
+            path, "dep_bump", type(exc).__name__, str(exc)
+        ) from exc
 
     specs: dict[str, str] = {}
     project = data.get("project", {}) or {}
@@ -503,11 +580,13 @@ def _parse_pyproject(text: str) -> dict[str, str]:
     return specs
 
 
-def _parse_package_json(text: str) -> dict[str, str]:
+def _parse_package_json(text: str, path: str) -> dict[str, str]:
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
-        return {}
+    except json.JSONDecodeError as exc:
+        raise ClaimExtractionError(
+            path, "dep_bump", type(exc).__name__, str(exc)
+        ) from exc
     specs: dict[str, str] = {}
     for field in (
         "dependencies",
@@ -520,10 +599,10 @@ def _parse_package_json(text: str) -> dict[str, str]:
     return specs
 
 
-def _parse_go_mod(text: str) -> dict[str, str]:
+def _parse_go_mod(text: str, path: str) -> dict[str, str]:
     specs: dict[str, str] = {}
     in_block = False
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.split("//")[0].strip()
         if not stripped:
             continue
@@ -539,8 +618,21 @@ def _parse_go_mod(text: str) -> dict[str, str]:
             fields = stripped[len("require ") :].split()
         else:
             continue
-        if len(fields) >= 2 and fields[1].startswith("v"):
-            specs[fields[0].lower()] = fields[1]
+        if len(fields) != 2 or not fields[1].startswith("v"):
+            raise ClaimExtractionError(
+                path,
+                "dep_bump",
+                "GoModParseError",
+                f"line {lineno}: malformed require entry {stripped!r}",
+            )
+        specs[fields[0].lower()] = fields[1]
+    if in_block:
+        raise ClaimExtractionError(
+            path,
+            "dep_bump",
+            "GoModParseError",
+            "unterminated require block",
+        )
     return specs
 
 
@@ -555,11 +647,11 @@ def _parse_requirements(text: str) -> dict[str, str]:
 def _parse_manifest(path: str, text: str) -> dict[str, tuple[str, int]]:
     name = PurePosixPath(path).name
     if name == "pyproject.toml":
-        specs = _parse_pyproject(text)
+        specs = _parse_pyproject(text, path)
     elif name == "package.json":
-        specs = _parse_package_json(text)
+        specs = _parse_package_json(text, path)
     elif name == "go.mod":
-        specs = _parse_go_mod(text)
+        specs = _parse_go_mod(text, path)
     elif name.startswith("requirements") and name.endswith(".txt"):
         specs = _parse_requirements(text)
     else:
@@ -581,10 +673,14 @@ def _dep_claims(
     base: str,
     branch: str,
     change: diff.FileChange,
-    old_src: str,
+    old_src: str | None,
     new_src: str,
 ) -> list[Claim]:
-    old_deps = _parse_manifest(change.path, old_src)
+    # A newly added manifest has no old blob at the merge base; that absence
+    # is not a parse failure. Any present blob must parse.
+    old_deps = (
+        _parse_manifest(change.path, old_src) if old_src is not None else {}
+    )
     new_deps = _parse_manifest(change.path, new_src)
     fallback_hunk = change.hunks[0].header if change.hunks else ""
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -249,3 +250,257 @@ def test_demo_pair_merges_cleanly(fixture_repo: Path) -> None:
         text=True,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+# --------------------------------------------------------------------------
+# deletion-only hunks
+
+
+_DECORATED_OLD = (
+    "import pytest\n"
+    "\n"
+    "\n"
+    '@pytest.mark.skip(reason="later")\n'
+    "def test_token_refresh():\n"
+    "    assert True\n"
+)
+
+_DECORATED_DROPPED = (
+    "import pytest\n"
+    "\n"
+    "\n"
+    "def test_token_refresh():\n"
+    "    assert True\n"
+)
+
+_SEPARATED_OLD = (
+    "def test_a():\n"
+    "    assert True\n"
+    "\n"
+    "def test_b():\n"
+    "    assert True\n"
+)
+
+_SEPARATED_BLANK_DELETED = (
+    "def test_a():\n"
+    "    assert True\n"
+    "def test_b():\n"
+    "    assert True\n"
+)
+
+
+def test_deletion_only_hunk_attributes_to_old_test_definition() -> None:
+    change = diff.FileChange(
+        path="tests/test_auth.py",
+        status="M",
+        hunks=[diff.Hunk(4, 1, 3, 0, "@@ -4 +3,0 @@")],
+    )
+    got = claims_mod._test_claims(
+        "main", "drop-decorator", change, _DECORATED_DROPPED, _DECORATED_OLD
+    )
+    assert [claim.key for claim in got] == [
+        "test::tests/test_auth.py::test_token_refresh"
+    ]
+    assert got[0].hunk == "@@ -4 +3,0 @@"
+
+
+def test_new_side_body_edit_still_claims_test() -> None:
+    edited = _DECORATED_OLD.replace("assert True", "assert False")
+    change = diff.FileChange(
+        path="tests/test_auth.py",
+        status="M",
+        hunks=[diff.Hunk(6, 1, 6, 1, "@@ -6 +6 @@")],
+    )
+    got = claims_mod._test_claims(
+        "main", "edit-body", change, edited, _DECORATED_OLD
+    )
+    assert [claim.key for claim in got] == [
+        "test::tests/test_auth.py::test_token_refresh"
+    ]
+
+
+def test_deletion_only_blank_line_does_not_claim_neighbouring_test() -> None:
+    change = diff.FileChange(
+        path="tests/test_seq.py",
+        status="M",
+        hunks=[diff.Hunk(3, 1, 2, 0, "@@ -3 +2,0 @@")],
+    )
+    got = claims_mod._test_claims(
+        "main",
+        "delete-blank",
+        change,
+        _SEPARATED_BLANK_DELETED,
+        _SEPARATED_OLD,
+    )
+    assert got == []
+
+    edited = _SEPARATED_OLD.replace("def test_a():\n    assert True", "def test_a():\n    assert False")
+    change = diff.FileChange(
+        path="tests/test_seq.py",
+        status="M",
+        hunks=[diff.Hunk(2, 1, 2, 1, "@@ -2 +2 @@")],
+    )
+    got = claims_mod._test_claims(
+        "main", "edit-test-a", change, edited, _SEPARATED_OLD
+    )
+    assert [claim.key for claim in got] == ["test::tests/test_seq.py::test_a"]
+
+
+# --------------------------------------------------------------------------
+# parse failures
+
+
+def test_syntax_error_raises_with_path_and_error_type() -> None:
+    change = diff.FileChange(path="tests/test_auth.py", status="M")
+    with pytest.raises(claims_mod.ClaimExtractionError) as excinfo:
+        claims_mod._test_claims(
+            "main",
+            "agent-broken",
+            change,
+            "x = (\n",
+            "def test_token_refresh():\n    assert True\n",
+        )
+    exc = excinfo.value
+    assert exc.path == "tests/test_auth.py"
+    assert exc.error_type == "SyntaxError"
+    assert "tests/test_auth.py" in str(exc)
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "error_type"),
+    [
+        ("pyproject.toml", '[project\nname = "fixture-app"\n', "TOMLDecodeError"),
+        ("package.json", '{"dependencies": {', "JSONDecodeError"),
+        (
+            "go.mod",
+            "module example.com/fixture\n\nrequire (\n    github.com/pkg/errors v0.9.1\n",
+            "GoModParseError",
+        ),
+    ],
+)
+def test_malformed_manifest_raises_with_path_and_error_type(
+    path: str, content: str, error_type: str
+) -> None:
+    with pytest.raises(claims_mod.ClaimExtractionError) as excinfo:
+        claims_mod._parse_manifest(path, content)
+    exc = excinfo.value
+    assert exc.path == path
+    assert exc.error_type == error_type
+    assert path in str(exc)
+
+
+def _commit_on_branch(repo: Path, branch: str, files: dict[str, str]) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "-b", branch],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for relative, content in files.items():
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(repo), "add", "-A"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2026-01-08T00:00:00+0000",
+        "GIT_COMMITTER_DATE": "2026-01-08T00:00:00+0000",
+    }
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Broken Bot",
+            "-c",
+            "user.email=broken@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "add broken fixture content",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_scan_and_claims_fail_loudly_on_syntax_error(repo_copy: Path) -> None:
+    base = (repo_copy / "tests" / "test_auth.py").read_text(encoding="utf-8")
+    _commit_on_branch(
+        repo_copy, "agent-broken", {"tests/test_auth.py": base + "\nx = (\n"}
+    )
+
+    claims_result = runner.invoke(
+        app, ["claims", "--repo", str(repo_copy), "--branch", "agent-broken"]
+    )
+    assert claims_result.exit_code == 2
+    assert "tests/test_auth.py" in claims_result.output
+    assert "SyntaxError" in claims_result.output
+
+    scan_result = runner.invoke(
+        app,
+        [
+            "scan",
+            "--repo",
+            str(repo_copy),
+            "--base",
+            "main",
+            "--branch",
+            "agent-broken",
+            "--branch",
+            "agent-auth",
+        ],
+    )
+    assert scan_result.exit_code == 2
+    assert "tests/test_auth.py" in scan_result.output
+    assert "SyntaxError" in scan_result.output
+    assert not (repo_copy / ".premerge" / "ledger.yaml").exists()
+
+    gate_result = runner.invoke(app, ["gate", "--repo", str(repo_copy)])
+    assert gate_result.exit_code != 0
+
+
+@pytest.mark.parametrize(
+    ("relative", "content", "error_type"),
+    [
+        (
+            "pyproject.toml",
+            '[project\nname = "fixture-app"\n',
+            "TOMLDecodeError",
+        ),
+        ("package.json", '{"dependencies": {', "JSONDecodeError"),
+        (
+            "go.mod",
+            "module example.com/fixture\n\nrequire (\n    github.com/pkg/errors v0.9.1\n",
+            "GoModParseError",
+        ),
+    ],
+)
+def test_scan_fails_loudly_on_malformed_manifest(
+    repo_copy: Path, relative: str, content: str, error_type: str
+) -> None:
+    _commit_on_branch(repo_copy, "agent-bad-manifest", {relative: content})
+    result = runner.invoke(
+        app,
+        [
+            "scan",
+            "--repo",
+            str(repo_copy),
+            "--base",
+            "main",
+            "--branch",
+            "agent-bad-manifest",
+        ],
+    )
+    assert result.exit_code == 2
+    assert relative in result.output
+    assert error_type in result.output
+    assert not (repo_copy / ".premerge" / "ledger.yaml").exists()

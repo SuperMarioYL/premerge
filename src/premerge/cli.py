@@ -157,7 +157,7 @@ def claims(
     base_rev = base or ledger.load_config(root)["base"]
     try:
         extracted = claims_mod.extract_claims(root, base_rev, branch, _claim_config(root))
-    except diff.GitError as exc:
+    except (diff.GitError, claims_mod.ClaimExtractionError) as exc:
         _fail(str(exc))
 
     document = _claim_document(base_rev, branch, extracted)
@@ -196,7 +196,7 @@ def scan(
             extracted.extend(
                 claims_mod.extract_claims(root, base_rev, name, claim_config)
             )
-        except diff.GitError as exc:
+        except (diff.GitError, claims_mod.ClaimExtractionError) as exc:
             _fail(str(exc))
 
     collisions = collide.build_collisions(extracted)
