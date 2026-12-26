@@ -2,6 +2,9 @@
 
 <p align="center">
   <picture>
+    <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="./assets/hero-mobile-static.svg">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/hero-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="./assets/hero-mobile-light.svg">
     <source media="(prefers-reduced-motion: reduce)" srcset="./assets/hero-static.svg">
     <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
     <img src="./assets/hero-light.svg" width="1200" alt="两个 agent 分支在同一个测试定义上相撞，premerge gate 在记录 keep / merge / drop 决定前以 1 退出">
@@ -299,9 +302,9 @@ v0.2 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol �
 
 - **两周试点**（计划中）：¥8,000–15,000 / 一个仓库（估算）。计划包含按你的分支布局适配 fixture、两次评审工作坊、一份团队 policy pack（YAML）和一份书面的碰撞报告。
 - **年度团队授权**（计划中）：¥400–800 / 席 / 年（估算），10 席起。计划包含 policy pack 与台账审计导出。
-- **交付方式**（计划中）：以内网可用的方式交付，支持对公转账、可开增值税专用发票。v0.1 没有托管服务，本仓库也没有任何与授权相关的代码。
+- **交付方式**（计划中）：以内网可用的方式交付，支持对公转账、可开增值税专用发票。v0.2.0 没有托管服务，本仓库也没有任何与授权相关的代码。
 
-在付费版本可用之前，上述内容都是待定的服务范围，不是 v0.1 的功能；需要时通过下面这一次通话联系。
+在付费版本可用之前，上述内容都是待定的服务范围，不是 v0.2.0 的功能；需要时通过下面这一次通话联系。
 
 开始方式是一次 45 分钟的通话：你镜像一个仓库，我们现场运行 `premerge scan --base main --branch <a> --branch <b>`。如果出现硬碰撞，你可以在试点可用时按采购单签两周试点；如果没有，我们也会如实告诉你。价格均为估算，以书面报价为准。
 

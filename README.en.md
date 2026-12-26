@@ -2,6 +2,9 @@
 
 <p align="center">
   <picture>
+    <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="./assets/hero-mobile-static.svg">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./assets/hero-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="./assets/hero-mobile-light.svg">
     <source media="(prefers-reduced-motion: reduce)" srcset="./assets/hero-static.svg">
     <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
     <img src="./assets/hero-light.svg" width="1200" alt="Two agent branches collide on one test definition; premerge gate exits 1 until a keep / merge / drop decision is recorded">
@@ -299,9 +302,9 @@ A paid edition for teams is not available yet. Below is the intended shape (all 
 
 - **Two-week pilot** (planned): ¥8,000–15,000 for one repository (estimate). Would include adapting the fixture to your branch layout, two review workshops, one team policy pack (YAML) and a written collision report.
 - **Annual team license** (planned): ¥400–800 per seat per year (estimate), 10-seat minimum. Would include policy packs and ledger audit export.
-- **Delivery** (planned): delivered for use on your intranet, with corporate transfer and a Chinese VAT invoice (增值税专用发票) as the billing path. v0.1 has no hosted service, and this repository contains no licensing code.
+- **Delivery** (planned): delivered for use on your intranet, with corporate transfer and a Chinese VAT invoice (增值税专用发票) as the billing path. v0.2.0 has no hosted service, and this repository contains no licensing code.
 
-Until a paid edition exists, the items above are a service scope to be agreed, not v0.1 features; the single way to talk about them is the call below.
+Until a paid edition exists, the items above are a service scope to be agreed, not v0.2.0 features; the single way to talk about them is the call below.
 
 It starts with a 45-minute call: you mirror one repository, we run `premerge scan --base main --branch <a> --branch <b>` live. If a hard collision appears, you can sign the two-week pilot against a purchase order once it becomes available; if none appears, that is the finding, and we say so. All prices are estimates and subject to a written quote.
 
