@@ -48,7 +48,7 @@
     <rect x="334" y="296" width="146" height="30" rx="15" fill="#0c171d" stroke="#173c3b"/>
     <text x="348" y="316">ledger in YAML</text>
   </g>
-  <text x="72" y="382" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#95b9c0">v0.1.0 · Python 3.12+ · MIT</text>
+  <text x="72" y="382" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#95b9c0">v0.2.0 · Python 3.12+ · MIT</text>
 
   <!-- collision panel -->
   <rect x="612" y="64" width="524" height="316" rx="18" fill="#0c171d" fill-opacity=".72" stroke="#173c3b"/>

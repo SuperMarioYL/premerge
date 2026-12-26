@@ -14,8 +14,8 @@
   },
   "hero": {
     "eyebrow": {
-      "zh": "合并前意图碰撞台账 · v0.1.0",
-      "en": "Pre-merge intent-collision ledger · v0.1.0"
+      "zh": "合并前意图碰撞台账 · v0.2.0",
+      "en": "Pre-merge intent-collision ledger · v0.2.0"
     },
     "headline": {
       "zh": "两个 agent 改了同一个测试，\ngit merge 说干净。",
@@ -182,8 +182,8 @@
       "en": "Try it locally"
     },
     "body": {
-      "zh": "v0.1.0 从源码安装，需要 Python 3.12+；然后在随仓 fixture 上复现录像里的 scan、gate 与 board。",
-      "en": "v0.1.0 installs from source and needs Python 3.12+; then reproduce the recording's scan, gate and board against the bundled fixture."
+      "zh": "v0.2.0 从源码安装，需要 Python 3.12+；然后在随仓 fixture 上复现录像里的 scan、gate 与 board。",
+      "en": "v0.2.0 installs from source and needs Python 3.12+; then reproduce the recording's scan, gate and board against the bundled fixture."
     },
     "steps": [
       {
@@ -191,7 +191,7 @@
           "zh": "从源码安装",
           "en": "Install from source"
         },
-        "code": "git clone https://github.com/SuperMarioYL/premerge\ncd premerge\npython -m venv .venv\n. .venv/bin/activate          # Windows: .venv\\Scripts\\activate\npip install .\npremerge --version            # 0.1.0"
+        "code": "git clone https://github.com/SuperMarioYL/premerge\ncd premerge\npython -m venv .venv\n. .venv/bin/activate          # Windows: .venv\\Scripts\\activate\npip install .\npremerge --version            # 0.2.0"
       },
       {
         "title": {
@@ -375,8 +375,8 @@
       "en": "Surface the duplicate before the merge."
     },
     "sub": {
-      "zh": "MIT 许可，v0.1.0。单仓库、单进程、只读 git。",
-      "en": "MIT licensed, v0.1.0. One repository, one process, read-only git."
+      "zh": "MIT 许可，v0.2.0。单仓库、单进程、只读 git。",
+      "en": "MIT licensed, v0.2.0. One repository, one process, read-only git."
     },
     "button": {
       "zh": "在 GitHub 查看",
@@ -389,5 +389,5 @@
       "en": "Open source · one repository · read-only git"
     }
   },
-  "content_version": "v0.1.0"
+  "content_version": "v0.2.0"
 }
