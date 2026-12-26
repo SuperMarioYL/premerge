@@ -10,7 +10,7 @@
   },
   "meta": {
     "visual_style": "neon-particle",
-    "demo_source": "docs/demo/premerge-demo.cast"
+    "demo_source": "docs/demo-results.json"
   },
   "hero": {
     "eyebrow": {
@@ -113,24 +113,52 @@
       "en": "A run from the real terminal recording"
     },
     "note": {
-      "zh": "以下命令与输出逐字取自仓库里的 asciinema 录像（asciinema 3.2.0、Python 3.12.13，对 demo/fixture 运行）；每一行都是已安装 premerge 的原始 stdout。",
-      "en": "These commands and outputs are copied verbatim from the repository's asciinema recording (asciinema 3.2.0, Python 3.12.13, against demo/fixture); every line is unedited stdout from the installed premerge."
+      "zh": "以下命令、输出与退出码逐字取自仓库里的 docs/demo-results.json 记录（Python 3.12.13、premerge 0.2.0，对 demo/fixture 的实际运行）。9 步覆盖 fixture、init、六分支 scan、gate、board、show、report，以及台账过期后的 gate 拒绝；docs/demo/premerge-demo.cast 录下了同一流程的前几步。",
+      "en": "These commands, outputs and exit codes are taken verbatim from the repository's docs/demo-results.json record (Python 3.12.13, premerge 0.2.0, against demo/fixture). The nine steps cover the fixture, init, the six-branch scan, gate, board, show, report and the stale-ledger refusal; docs/demo/premerge-demo.cast records the first part of the same flow."
     },
-    "source": "https://github.com/SuperMarioYL/premerge/blob/main/docs/demo/premerge-demo.cast",
+    "source": "https://github.com/SuperMarioYL/premerge/blob/main/docs/demo-results.json",
     "steps": [
       {
         "label": {
-          "zh": "扫描两条 agent 分支",
-          "en": "Scan two agent branches"
+          "zh": "构建确定性 fixture",
+          "en": "Build the deterministic fixture"
         },
         "body": {
-          "zh": "agent-auth 与 agent-refresh 从不同行修同一个 test_token_refresh；scan 把两条分支落在同一个 test_fix key 上，写出台账并报告 1 条阻塞碰撞。",
-          "en": "agent-auth and agent-refresh fix the same test_token_refresh from different lines; scan lands both branches on one test_fix key, writes the ledger and reports one blocking collision."
+          "zh": "make_fixture.sh 建立 main 加六条 agent 分支的仓库，提交身份与时间戳固定，因此碰撞 id 在不同机器上保持一致。",
+          "en": "make_fixture.sh creates a repository with main plus six agent branches; commit identity and dates are pinned, so collision ids stay stable across machines."
         },
         "image": "/assets/demo-0-light.svg",
         "imageDark": "/assets/demo-0-dark.svg",
-        "command": "premerge scan --base main --branch agent-auth --branch agent-refresh",
-        "output": "COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: UNRESOLVED\n1 collision, 0 decided, 1 blocking\nledger: .premerge/ledger.yaml"
+        "command": "bash demo/fixture/make_fixture.sh /tmp/premerge-demo/repo",
+        "output": "fixture ready: /tmp/premerge-demo/repo\nagent-auth\nagent-deps-a\nagent-deps-b\nagent-migrate-a\nagent-migrate-b\nagent-refresh\nmain\n"
+      },
+      {
+        "label": {
+          "zh": "写配置",
+          "en": "Write the config"
+        },
+        "body": {
+          "zh": "premerge init 写出 .premerge/config.yaml，默认 base 为 main，四类提取器全部开启。",
+          "en": "premerge init writes .premerge/config.yaml with main as the base and all four extractors enabled."
+        },
+        "image": "/assets/demo-1-light.svg",
+        "imageDark": "/assets/demo-1-dark.svg",
+        "command": "premerge init",
+        "output": "wrote .premerge/config.yaml\nnext: premerge scan --base main --branch <agent-a> --branch <agent-b>\n"
+      },
+      {
+        "label": {
+          "zh": "扫描全部六条 agent 分支",
+          "en": "Scan all six agent branches"
+        },
+        "body": {
+          "zh": "六条分支相对 main 一起扫描：migration_add 与 test_fix 各有一条硬碰撞，dep_bump 与 symbol_add 各有一条 soft 碰撞；合计 4 条，2 条阻塞。扫描全部范围内分支后，gate 才有可校验的完整台账。",
+          "en": "All six branches are scanned against main: migration_add and test_fix each hit one hard collision, dep_bump and symbol_add each hit one soft collision; four in total, two blocking. Scanning every in-scope branch gives gate a complete ledger to check."
+        },
+        "image": "/assets/demo-2-light.svg",
+        "imageDark": "/assets/demo-2-dark.svg",
+        "command": "premerge scan --base main --branch agent-auth --branch agent-refresh --branch agent-migrate-a --branch agent-migrate-b --branch agent-deps-a --branch agent-deps-b",
+        "output": "COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@\n  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@\n  decision: UNRESOLVED\nCOLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: UNRESOLVED\nCOLLISION soft  dep_bump       dep::pyproject.toml::httpx\n  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  decision: UNRESOLVED\nCOLLISION soft  symbol_add     symbol::python::bump_guard\n  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@\n  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@\n  decision: UNRESOLVED\n4 collisions, 0 decided, 2 blocking\nledger: .premerge/ledger.yaml\n"
       },
       {
         "label": {
@@ -138,27 +166,27 @@
           "en": "gate exits 1"
         },
         "body": {
-          "zh": "硬碰撞没有决定，gate 列出阻塞项并给出下一条命令；退出码 1 就是合并被卡住的信号。",
-          "en": "With the hard collision undecided, gate lists the blocker and prints the next command; exit 1 is the signal that the merge is held."
+          "zh": "两条硬碰撞尚未记录决定，gate 列出阻塞项与下一条决定命令，并以退出码 1 结束。",
+          "en": "With both hard collisions undecided, gate lists the blockers and the next decide command, and exits with code 1."
         },
-        "image": "/assets/demo-1-light.svg",
-        "imageDark": "/assets/demo-1-dark.svg",
-        "command": "premerge gate; echo \"exit=$?\"",
-        "output": "BLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  branches: agent-auth, agent-refresh\n  decide:   premerge board --decide c5efeaab2=keep|merge|drop\n1 blocking collision, 0 soft warnings\nexit=1"
+        "image": "/assets/demo-3-light.svg",
+        "imageDark": "/assets/demo-3-dark.svg",
+        "command": "premerge gate",
+        "output": "BLOCKING hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  branches: agent-migrate-a, agent-migrate-b\n  decide:   premerge board --decide c72f37262=keep|merge|drop\nBLOCKING hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  branches: agent-auth, agent-refresh\n  decide:   premerge board --decide c5efeaab2=keep|merge|drop\nwarning  soft  dep_bump       dep::pyproject.toml::httpx\nwarning  soft  symbol_add     symbol::python::bump_guard\n2 blocking collisions, 2 soft warnings\n"
       },
       {
         "label": {
-          "zh": "记录 merge 决定",
-          "en": "Record the merge decision"
+          "zh": "记录两条硬碰撞的决定",
+          "en": "Record both hard decisions"
         },
         "body": {
-          "zh": "board --decide 把 keep / merge / drop 写进台账；这里选择 merge，winner 是 agent-auth，并附一句评审备注。",
-          "en": "board --decide writes keep / merge / drop into the ledger; here the choice is merge, the winner is agent-auth, with one review note attached."
+          "zh": "board --decide 同时为两条硬碰撞选择 merge（winner 分别为 agent-auth 与 agent-migrate-a），并附一句评审备注；台账变为 2 条已决定、0 条阻塞。",
+          "en": "board --decide records merge for both hard collisions (winners agent-auth and agent-migrate-a) with one review note; the ledger now shows two decided collisions and zero blockers."
         },
-        "image": "/assets/demo-2-light.svg",
-        "imageDark": "/assets/demo-2-dark.svg",
-        "command": "premerge board --decide c5efeaab2=merge --note \"merge both assertions\"",
-        "output": "COLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both assertions\n1 collision, 1 decided, 0 blocking"
+        "image": "/assets/demo-4-light.svg",
+        "imageDark": "/assets/demo-4-dark.svg",
+        "command": "premerge board --decide c5efeaab2=merge --decide c72f37262=merge --note \"merge both hard pairs\"",
+        "output": "COLLISION hard  migration_add  migration::migrations/versions::down_revision=base00000000\n  agent-migrate-a migrations/versions/2024_07_24_1113-1dd9fa5b38ff_add_token_scope.py:1  @@ -0,0 +1,18 @@\n  agent-migrate-b migrations/versions/0335b1eb9c40_add_batch_item_id_to_messages.py:1  @@ -0,0 +1,21 @@\n  decision: DECIDED merge winner=agent-migrate-a  note: merge both hard pairs\nCOLLISION hard  test_fix       test::tests/test_auth.py::test_token_refresh\n  agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n  agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both hard pairs\nCOLLISION soft  dep_bump       dep::pyproject.toml::httpx\n  agent-deps-a   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  agent-deps-b   pyproject.toml:6  @@ -6 +6 @@ dependencies = [\n  decision: UNRESOLVED\nCOLLISION soft  symbol_add     symbol::python::bump_guard\n  agent-deps-a   src/app/deps_a.py:4  @@ -0,0 +1,5 @@\n  agent-deps-b   src/app/deps_b.py:4  @@ -0,0 +1,6 @@\n  decision: UNRESOLVED\n4 collisions, 2 decided, 0 blocking\n"
       },
       {
         "label": {
@@ -166,13 +194,55 @@
           "en": "gate exits 0"
         },
         "body": {
-          "zh": "同一条 gate 命令在决定写好后返回 clean 与 exit=0；台账里的决定就是放行依据。",
-          "en": "The same gate command returns clean and exit=0 once the decision is recorded; the ledger entry is what opens the gate."
+          "zh": "决定已写入台账，同一条 gate 命令在还剩两条 soft 警告时返回 clean，并以退出码 0 放行。",
+          "en": "With the decisions in the ledger, the same gate command returns clean with two soft warnings remaining and exits 0."
         },
-        "image": "/assets/demo-3-light.svg",
-        "imageDark": "/assets/demo-3-dark.svg",
-        "command": "premerge gate; echo \"exit=$?\"",
-        "output": "premerge gate: clean\nexit=0"
+        "image": "/assets/demo-5-light.svg",
+        "imageDark": "/assets/demo-5-dark.svg",
+        "command": "premerge gate",
+        "output": "warning  soft  dep_bump       dep::pyproject.toml::httpx\nwarning  soft  symbol_add     symbol::python::bump_guard\npremerge gate: clean\n"
+      },
+      {
+        "label": {
+          "zh": "查看一条碰撞",
+          "en": "Inspect one collision"
+        },
+        "body": {
+          "zh": "premerge show 打印单条碰撞的 kind、key、两侧位置与已记录的决定。",
+          "en": "premerge show prints one collision's kind, key, both sides and recorded decision."
+        },
+        "image": "/assets/demo-6-light.svg",
+        "imageDark": "/assets/demo-6-dark.svg",
+        "command": "premerge show c5efeaab2",
+        "output": "collision c5efeaab2\n  kind:     test_fix\n  key:      test::tests/test_auth.py::test_token_refresh\n  severity: hard\n  status:   DECIDED\n  claims:\n    agent-auth     tests/test_auth.py:4  @@ -9 +9 @@ def test_token_refresh():\n    agent-refresh  tests/test_auth.py:4  @@ -18 +18 @@ def test_token_refresh():\n  decision: DECIDED merge winner=agent-auth  note: merge both hard pairs\n"
+      },
+      {
+        "label": {
+          "zh": "渲染 PR 报告",
+          "en": "Render the PR report"
+        },
+        "body": {
+          "zh": "premerge report 把碰撞矩阵、决定与汇总渲染成可粘贴到 PR 的 markdown。",
+          "en": "premerge report renders the collision matrix, decisions and summary as markdown ready to paste into a pull request."
+        },
+        "image": "/assets/demo-7-light.svg",
+        "imageDark": "/assets/demo-7-dark.svg",
+        "command": "premerge report",
+        "output": "# Premerge collision report\n\n- base: `main`\n- branches: `agent-auth`, `agent-deps-a`, `agent-deps-b`, `agent-migrate-a`, `agent-migrate-b`, `agent-refresh`\n\n## Collision matrix\n\n| severity | kind | key | agent-auth | agent-deps-a | agent-deps-b | agent-migrate-a | agent-migrate-b | agent-refresh | status |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| hard | migration_add | `migration::migrations/versions::down_revision=base00000000` | — | — | — | L1 | L1 | — | DECIDED (merge) |\n| hard | test_fix | `test::tests/test_auth.py::test_token_refresh` | L4 | — | — | — | — | L4 | DECIDED (merge) |\n| soft | dep_bump | `dep::pyproject.toml::httpx` | — | L6 | L6 | — | — | — | UNRESOLVED |\n| soft | symbol_add | `symbol::python::bump_guard` | — | L4 | L4 | — | — | — | UNRESOLVED |\n\n## Decisions\n\n- `c5efeaab2` **merge** (winner: `agent-auth`) — merge both hard pairs\n- `c72f37262` **merge** (winner: `agent-migrate-a`) — merge both hard pairs\n\n## Summary\n\n4 collisions · 2 hard · 2 soft · 2 decided · 0 blocking\n"
+      },
+      {
+        "label": {
+          "zh": "过期台账被拒绝",
+          "en": "Stale ledger is rejected"
+        },
+        "body": {
+          "zh": "扫描之后在 agent-auth 上新增提交但未重扫，gate 以退出码 1 拒绝并提示台账已过期；需要重新运行 premerge scan。",
+          "en": "After a new commit on agent-auth without rescanning, gate exits 1 and reports the ledger as stale; premerge scan must be re-run."
+        },
+        "image": "/assets/demo-8-light.svg",
+        "imageDark": "/assets/demo-8-dark.svg",
+        "command": "git checkout -q agent-auth && printf '# late edit\\n' >> tests/test_auth.py && git add tests/test_auth.py && git -c user.name=\"Fixture Bot\" -c user.email=\"fixture@example.invalid\" -c commit.gpgsign=false commit -q -m \"change after scan\" && premerge gate",
+        "output": "premerge: ledger is stale; re-run `premerge scan`: branch 'agent-auth' moved since scan\n"
       }
     ]
   },
@@ -182,8 +252,8 @@
       "en": "Try it locally"
     },
     "body": {
-      "zh": "v0.2.0 从源码安装，需要 Python 3.12+；然后在随仓 fixture 上复现录像里的 scan、gate 与 board。",
-      "en": "v0.2.0 installs from source and needs Python 3.12+; then reproduce the recording's scan, gate and board against the bundled fixture."
+      "zh": "v0.2.0 从源码安装，需要 Python 3.12+；然后在随仓 fixture 上复现记录里的 init、六分支 scan、gate 与 board。",
+      "en": "v0.2.0 installs from source and needs Python 3.12+; then reproduce the recorded init, six-branch scan, gate and board against the bundled fixture."
     },
     "steps": [
       {
@@ -202,17 +272,17 @@
       },
       {
         "title": {
-          "zh": "扫描两条 agent 分支",
-          "en": "Scan two agent branches"
+          "zh": "扫描六条 agent 分支",
+          "en": "Scan all six agent branches"
         },
-        "code": "premerge scan --base main --branch agent-auth --branch agent-refresh"
+        "code": "premerge scan --base main --branch agent-auth --branch agent-refresh --branch agent-migrate-a --branch agent-migrate-b --branch agent-deps-a --branch agent-deps-b"
       },
       {
         "title": {
           "zh": "记录决定并放行",
-          "en": "Record a decision and open the gate"
+          "en": "Record decisions and open the gate"
         },
-        "code": "premerge board --decide c5efeaab2=merge --note \"merge both assertions\"\npremerge gate; echo \"exit=$?\""
+        "code": "premerge board --decide c5efeaab2=merge --decide c72f37262=merge --note \"merge both hard pairs\"\npremerge gate; echo \"exit=$?\""
       },
       {
         "title": {
