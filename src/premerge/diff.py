@@ -104,18 +104,66 @@ def list_branches(repo: Path) -> list[str]:
     return sorted(names)
 
 
-def file_at(repo: Path, rev: str, path: str) -> str | None:
-    """Return the blob for ``path`` at ``rev`` or ``None`` when absent."""
+def _tree_entry_exists(repo: Path, rev: str, path: str) -> bool:
+    """Whether ``path`` is an entry in the tree at ``rev``.
+
+    A failed ``git show`` is ambiguous: the path may be genuinely absent (a
+    newly added file at the merge base) or its blob may be unreadable. Using
+    ``ls-tree`` with ``-z`` keeps paths literal and unquoted, so the caller
+    can distinguish those cases and fail loudly on the latter.
+    """
     proc = subprocess.run(
-        ["git", "-C", str(repo), "show", f"{rev}:{path}"],
+        [
+            "git",
+            "--literal-pathspecs",
+            "-C",
+            str(repo),
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            rev,
+            "--",
+            path,
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
     )
     if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise GitError(
+            f"cannot inspect {path!r} at {rev}: {detail}"
+        )
+    for entry in proc.stdout.split("\0"):
+        if not entry:
+            continue
+        _, _, name = entry.partition("\t")
+        if name == path:
+            return True
+    return False
+
+
+def file_at(repo: Path, rev: str, path: str) -> str | None:
+    """Return the blob for ``path`` at ``rev`` or ``None`` when absent.
+
+    Blobs are decoded as UTF-8 with a BOM stripped, so a BOM-prefixed source
+    or manifest still parses in every extractor. A ``git show`` failure is
+    reported as ``GitError`` unless the path is genuinely absent from ``rev``.
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{rev}:{path}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8-sig",
+        errors="replace",
+    )
+    if proc.returncode == 0:
+        return proc.stdout
+    if not _tree_entry_exists(repo, rev, path):
         return None
-    return proc.stdout
+    detail = (proc.stderr or proc.stdout).strip()
+    raise GitError(f"cannot read {path!r} at {rev}: {detail}")
 
 
 def config_value(repo: Path, key: str, default: str = "") -> str:
@@ -167,10 +215,58 @@ class FileChange:
         return None
 
 
+_GIT_ESCAPES = {
+    "a": 0x07,
+    "b": 0x08,
+    "t": 0x09,
+    "n": 0x0A,
+    "v": 0x0B,
+    "f": 0x0C,
+    "r": 0x0D,
+    '"': 0x22,
+    "\\": 0x5C,
+}
+
+
+def _unquote_diff_path(value: str) -> str:
+    """Decode git's C-quoted path form, including octal byte escapes."""
+    inner = value[1:-1]
+    data = bytearray()
+    index = 0
+    while index < len(inner):
+        char = inner[index]
+        if char != "\\":
+            data.extend(char.encode("utf-8"))
+            index += 1
+            continue
+        index += 1
+        if index >= len(inner):
+            data.append(0x5C)
+            break
+        escape = inner[index]
+        if escape in _GIT_ESCAPES:
+            data.append(_GIT_ESCAPES[escape])
+            index += 1
+        elif escape in "01234567":
+            end = index
+            while (
+                end < len(inner)
+                and end - index < 3
+                and inner[end] in "01234567"
+            ):
+                end += 1
+            data.append(int(inner[index:end], 8) & 0xFF)
+            index = end
+        else:
+            data.extend(escape.encode("utf-8"))
+            index += 1
+    return data.decode("utf-8", errors="replace")
+
+
 def _strip_diff_path(raw: str) -> str:
     value = raw.strip()
     if value.startswith('"') and value.endswith('"'):
-        value = value[1:-1]
+        value = _unquote_diff_path(value)
     if value == "/dev/null":
         return ""
     if value.startswith("b/") or value.startswith("a/"):

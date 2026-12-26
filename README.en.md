@@ -307,7 +307,7 @@ It starts with a 45-minute call: you mirror one repository, we run `premerge sca
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> Roadmap</h2>
 
-- **v0.2.0 (current)**: `claims`, `scan`, `board`, `gate` and `report` all work; the ledger binds scanned commit SHAs and claim fingerprints, and `gate` fails closed on stale ledgers and unscanned branches; six-branch fixture; 74 tests; bilingual docs and a terminal recording.
+- **v0.2.0 (current)**: `claims`, `scan`, `board`, `gate` and `report` all work; the ledger binds scanned commit SHAs and claim fingerprints, and `gate` fails closed on stale ledgers and unscanned branches; six-branch fixture; 81 tests; bilingual docs and a terminal recording.
 - **Next (candidates, not commitments)**: Java / Rust extractors; a GitLab CI template; a GitHub App / GitLab bot that posts the `report` markdown to a pull request; hosted decision audit for teams; issue-tracker sync.
 - **Not planned**: executing decisions (revert / branch deletion / forced merge), LLM-based semantic similarity, cross-repository ledgers.
 

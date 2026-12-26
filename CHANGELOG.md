@@ -28,6 +28,12 @@ All notable changes to this project are documented here. The format follows
   and deletion-only hunks are attributed to merge-base definition spans.
 - Malformed `go.mod` files are rejected while valid `tool` / `godebug`
   blocks are accepted.
+- Git blobs are decoded as UTF-8 with any leading BOM removed, so
+  BOM-prefixed test files, migrations, symbols and manifests still produce
+  claims instead of silently colliding with nothing.
+- C-quoted git paths are unescaped before reading blobs, and `git show`
+  failures on present files raise a `GitError` instead of being treated as
+  absent content.
 
 ### Added
 

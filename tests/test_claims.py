@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -225,8 +226,6 @@ def test_json_output_matches_yaml_claims(fixture_repo: Path) -> None:
         ["claims", "--repo", str(fixture_repo), "--branch", "agent-refresh", "--format", "json"],
     )
     assert result.exit_code == 0, result.output
-    import json
-
     document = json.loads(result.output)
     assert {item["key"] for item in document["claims"]} == {
         "test::tests/test_auth.py::test_token_refresh",
@@ -448,7 +447,58 @@ def test_go_mod_accepts_tool_and_godebug_blocks() -> None:
     }
 
 
+def _init_repo(path: Path, files: dict[str, str]) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main", str(path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for relative, content in files.items():
+        target = path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(path), "add", "-A"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+0000",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+0000",
+    }
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(path),
+            "-c",
+            "user.name=Fixture Bot",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "base fixture",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return path
+
+
 def _commit_on_branch(repo: Path, branch: str, files: dict[str, str]) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     subprocess.run(
         ["git", "-C", str(repo), "checkout", "-q", "-b", branch],
         check=True,
@@ -597,3 +647,222 @@ def test_claims_accept_valid_go_mod_with_tool_and_godebug_blocks(
     )
     assert result.exit_code == 0, result.output
     assert "dep::go.mod::github.com/spf13/cobra" in result.output
+
+
+# --------------------------------------------------------------------------
+# UTF-8 BOM decoding
+
+
+@pytest.mark.parametrize("bom", [True, False])
+def test_bom_prefixed_test_fix_collides_and_blocks_gate(
+    tmp_path: Path, bom: bool
+) -> None:
+    base = (
+        "from app.auth import refresh_token\n\n\n"
+        "def test_token_refresh():\n    assert True\n"
+    )
+    agent_a = (
+        ("\ufeff" if bom else "")
+        + "from app.auth import refresh_token\n\n\n"
+        "def test_token_refresh():\n    assert 2 == 2\n"
+    )
+    agent_b = (
+        "from app.auth import refresh_token\n\n\n"
+        "def test_token_refresh():\n    assert 3 == 3\n"
+    )
+    repo = _init_repo(tmp_path / "repo", {"tests/test_auth.py": base})
+    _commit_on_branch(repo, "agent-a", {"tests/test_auth.py": agent_a})
+    _commit_on_branch(repo, "agent-b", {"tests/test_auth.py": agent_b})
+
+    claims_result = runner.invoke(
+        app,
+        ["claims", "--repo", str(repo), "--branch", "agent-a", "--format", "json"],
+    )
+    assert claims_result.exit_code == 0, claims_result.output
+    assert any(
+        item["kind"] == "test_fix"
+        and item["key"] == "test::tests/test_auth.py::test_token_refresh"
+        for item in json.loads(claims_result.output)["claims"]
+    )
+
+    scan_result = runner.invoke(
+        app,
+        [
+            "scan",
+            "--repo",
+            str(repo),
+            "--base",
+            "main",
+            "--branch",
+            "agent-a",
+            "--branch",
+            "agent-b",
+        ],
+    )
+    assert scan_result.exit_code == 0, scan_result.output
+    data = ledger.load_ledger(repo)
+    assert data is not None
+    collisions = [
+        collision
+        for collision in data["collisions"]
+        if collision["kind"] == "test_fix"
+    ]
+    assert len(collisions) == 1
+    assert collisions[0]["severity"] == "hard"
+    assert collisions[0]["key"] == "test::tests/test_auth.py::test_token_refresh"
+    assert collisions[0]["claims"] == ["agent-a", "agent-b"]
+
+    gate_result = runner.invoke(app, ["gate", "--repo", str(repo)])
+    assert gate_result.exit_code == 1
+    assert "BLOCKING" in gate_result.output
+    assert "test::tests/test_auth.py::test_token_refresh" in gate_result.output
+
+
+def test_file_at_strips_utf8_bom(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo", {"bom.py": "\ufeffvalue = 1\n"})
+    assert diff.file_at(repo, "main", "bom.py") == "value = 1\n"
+
+
+def test_bom_prefixed_manifest_and_sources_yield_claims(tmp_path: Path) -> None:
+    base_pyproject = (
+        '[project]\nname = "bom-app"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.12"\ndependencies = ["httpx>=0.27,<0.28"]\n'
+    )
+    bom_pyproject = (
+        "\ufeff"
+        + '[project]\nname = "bom-app"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.12"\ndependencies = ["httpx>=0.28,<0.29"]\n'
+    )
+    repo = _init_repo(
+        tmp_path / "repo",
+        {"pyproject.toml": base_pyproject, "src/app/__init__.py": ""},
+    )
+    _commit_on_branch(
+        repo,
+        "agent-bom",
+        {
+            "pyproject.toml": bom_pyproject,
+            "migrations/versions/bom_rev.py": (
+                '\ufeffrevision = "bomrev000001"\n'
+                'down_revision = "base00000000"\n'
+            ),
+            "src/app/bom_helper.py": (
+                "\ufeffdef bom_helper():\n    return 1\n"
+            ),
+        },
+    )
+
+    claims = claims_mod.extract_claims(repo, "main", "agent-bom")
+    deps = [claim for claim in claims if claim.kind == "dep_bump"]
+    assert [(claim.key, claim.sig) for claim in deps] == [
+        ("dep::pyproject.toml::httpx", ">=0.27,<0.28 -> >=0.28,<0.29")
+    ]
+
+    migrations = [claim for claim in claims if claim.kind == "migration_add"]
+    assert len(migrations) == 1
+    assert (
+        migrations[0].key
+        == "migration::migrations/versions::bomrev000001"
+    )
+    assert "down_revision=base00000000" in migrations[0].sig
+
+    symbols = [claim for claim in claims if claim.kind == "symbol_add"]
+    assert [(claim.key, claim.sig) for claim in symbols] == [
+        ("symbol::python::bom_helper", "bom_helper")
+    ]
+
+
+# --------------------------------------------------------------------------
+# C-quoted git paths and git-show failure distinction
+
+
+def test_strip_diff_path_decodes_c_quoted_git_path() -> None:
+    assert (
+        diff._strip_diff_path('"b/tests/test_\\"q\\".py"')
+        == 'tests/test_"q".py'
+    )
+    assert diff._strip_diff_path("b/tests/test_q.py") == "tests/test_q.py"
+    assert diff._strip_diff_path("/dev/null") == ""
+
+
+def test_c_quoted_path_yields_claims_and_collision(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo", {"README.md": "fixture\n"})
+    quoted_path = 'tests/test_"q".py'
+    _commit_on_branch(
+        repo,
+        "a1",
+        {quoted_path: "def test_q():\n    assert 1 == 1\n"},
+    )
+    _commit_on_branch(
+        repo,
+        "a2",
+        {quoted_path: "def test_q():\n    assert 2 == 2\n"},
+    )
+
+    claims_result = runner.invoke(
+        app, ["claims", "--repo", str(repo), "--branch", "a1"]
+    )
+    assert claims_result.exit_code == 0, claims_result.output
+    assert 'test::tests/test_"q".py::test_q' in claims_result.output
+
+    scan_result = runner.invoke(
+        app,
+        [
+            "scan",
+            "--repo",
+            str(repo),
+            "--base",
+            "main",
+            "--branch",
+            "a1",
+            "--branch",
+            "a2",
+        ],
+    )
+    assert scan_result.exit_code == 0, scan_result.output
+    data = ledger.load_ledger(repo)
+    assert data is not None
+    hard = [
+        collision
+        for collision in data["collisions"]
+        if collision["kind"] == "test_fix" and collision["severity"] == "hard"
+    ]
+    assert len(hard) == 1
+    assert hard[0]["key"] == 'test::tests/test_"q".py::test_q'
+    assert hard[0]["claims"] == ["a1", "a2"]
+
+    gate_result = runner.invoke(app, ["gate", "--repo", str(repo)])
+    assert gate_result.exit_code == 1
+    assert "BLOCKING" in gate_result.output
+    assert 'test::tests/test_"q".py::test_q' in gate_result.output
+
+
+def test_file_at_distinguishes_absent_path_from_git_failure(
+    tmp_path: Path,
+) -> None:
+    repo = _init_repo(
+        tmp_path / "repo",
+        {"tests/test_auth.py": "def test_token_refresh():\n    assert True\n"},
+    )
+    assert diff.file_at(repo, "main", "tests/test_auth.py") == (
+        "def test_token_refresh():\n    assert True\n"
+    )
+    assert diff.file_at(repo, "main", "tests/missing.py") is None
+
+    with pytest.raises(diff.GitError) as excinfo:
+        diff.file_at(repo, "deadbeef" * 5, "tests/test_auth.py")
+    assert "tests/test_auth.py" in str(excinfo.value)
+
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "main:tests/test_auth.py"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    object_path = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    assert object_path.exists()
+    object_path.unlink()
+
+    with pytest.raises(diff.GitError) as excinfo:
+        diff.file_at(repo, "main", "tests/test_auth.py")
+    assert "tests/test_auth.py" in str(excinfo.value)

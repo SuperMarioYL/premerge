@@ -307,7 +307,7 @@ v0.2 的边界：提取器覆盖 Python、JavaScript/TypeScript、Go；symbol �
 
 <h2><img src="./assets/icons/route.svg" width="22" height="22" alt=""> 路线图</h2>
 
-- **v0.2.0（当前）**：`claims` / `scan` / `board` / `gate` / `report` 全部可用；台账绑定扫描时的 commit SHA 与 claims 指纹，`gate` 对过期台账和未扫描分支 fail closed；六分支 fixture；74 个测试；中英文文档与终端录像。
+- **v0.2.0（当前）**：`claims` / `scan` / `board` / `gate` / `report` 全部可用；台账绑定扫描时的 commit SHA 与 claims 指纹，`gate` 对过期台账和未扫描分支 fail closed；六分支 fixture；81 个测试；中英文文档与终端录像。
 - **下一步（候选，未承诺）**：Java / Rust 提取器；GitLab CI 模板；把 `report` 的 markdown 自动贴到 PR 的 GitHub App / GitLab bot；面向团队的托管决定审计；issue tracker 同步。
 - **不在计划内**：自动执行决定（revert / 删分支 / 强制合并）、用 LLM 做语义相似度、跨仓库台账。
 
